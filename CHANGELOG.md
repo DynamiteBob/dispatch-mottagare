@@ -10,6 +10,18 @@ Rubrikerna under varje version:
 - **Ändrat** – funktioner som fungerar annorlunda än tidigare
 - **Rättat** – fel som har rättats
 
+## 0.4.4 – 2026-12-02
+
+Kräver ingen ny version av Dispatch. Med Dispatch 1.69.17 eller senare kan en mottagare som fortfarande svarar inte heller ersättas av en ny anmälan med samma serienummer.
+
+### Ändrat
+- Inställningssidan visar serienumret bara på mottagarens eget wifi. Från det vanliga nätet syns de fyra sista tecknen.
+- Koden för godkännande tas bort när mottagaren är godkänd, och visas inte längre på sidan eller i `/status.json`.
+- Inställningssidan svarar bara när adressen i webbläsaren är en IP-adress eller ett namn som slutar på `.local`.
+- Formulären på inställningssidan tar inte emot anrop från andra webbplatser.
+- Dispatch-adressen måste börja med https. http går bara för adresser i det lokala nätet (privata IP-adresser, localhost och namn som slutar på `.local`). `sudo dispatch-mottagare adress` tar fortfarande vilken adress som helst.
+- Inställningarna från Dispatch kontrolleras också i mottagaren. Har ett fält fel värde används inte inställningen, och mottagaren fortsätter med de inställningar den hade. Kommandon utan ett giltigt nummer körs inte.
+
 ## 0.4.3 – 2026-11-22
 
 Kräver ingen ny version av Dispatch.

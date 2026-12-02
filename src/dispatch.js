@@ -14,12 +14,25 @@
 'use strict';
 
 const state = require('./state');
+const { checkConfig } = require('./config');
 const log = require('./log')('DISPATCH');
 
 const HB_MS = parseInt(process.env.MOTTAGARE_HB_MS, 10) || 30000;
 const POLL_TIMEOUT_MS = 45000;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+// 0.4.4: http bara för adresser i det lokala nätet (privata IP-adresser, localhost och namn som slutar på .local),
+// annars kan någon på vägen läsa mottagarens nyckel
+function localHost(h) {
+    h = String(h || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (h === 'localhost' || h.endsWith('.local')) return true;
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (m) {
+        const [a, b] = [Number(m[1]), Number(m[2])];
+        return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+    }
+    return h === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(h);
+}
 function normalizeUrl(input) {
     let s = String(input || '').trim();
     if (!s) return '';
@@ -27,6 +40,7 @@ function normalizeUrl(input) {
     let u;
     try { u = new URL(s); } catch (e) { return null; }
     if (!/^https?:$/.test(u.protocol) || !u.hostname) return null;
+    if (u.protocol === 'http:' && !localHost(u.hostname)) return null;
     return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
 }
 
@@ -122,18 +136,25 @@ class DispatchClient {
     }
     async handle(j) {
         const before = state.get();
-        const patch = { state: j.state, name: j.name || before.name };
-        if (j.state === 'pending' && j.pair_code) patch.pair_code = j.pair_code;
+        if (!j || (j.state !== 'pending' && j.state !== 'approved')) return;
+        const patch = { state: j.state, name: typeof j.name === 'string' ? j.name.slice(0, 60) : before.name };
+        if (j.state === 'pending' && typeof j.pair_code === 'string' && /^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(j.pair_code)) patch.pair_code = j.pair_code;
+        // 0.4.4: koden behövs inte efter godkännandet och visas inte längre
+        if (j.state === 'approved') patch.pair_code = undefined;
         const wasApproved = before.state === 'approved';
         let newConfig = null;
-        if (j.state === 'approved' && j.config && j.config_version !== before.config_version) {
-            patch.config = j.config; patch.config_version = j.config_version;
-            newConfig = j.config;
+        if (j.state === 'approved' && j.config && Number.isSafeInteger(j.config_version) && j.config_version !== before.config_version) {
+            // 0.4.4: inställningarna kontrolleras här också; fel värden avvisas och de gamla gäller
+            const chk = checkConfig(j.config);
+            if (chk.error) log(`inställningarna (version ${j.config_version}) avvisades: ${chk.error}`);
+            else { patch.config = chk.config; patch.config_version = j.config_version; newConfig = chk.config; }
         }
         state.set(patch);
         if (j.state === 'approved' && !wasApproved) log('godkänd i Dispatch');
         if (newConfig) { log(`nya inställningar (version ${j.config_version})`); try { await this.onConfig(newConfig); } catch (e) { log('inställningarna kunde inte användas:', e.message); } this.heartbeat(); }
-        for (const c of j.commands || []) {
+        for (const c of Array.isArray(j.commands) ? j.commands : []) {
+            // 0.4.4: bara heltal som id (ett id som 1e308 skulle annars stoppa alla senare kommandon)
+            if (!c || !Number.isSafeInteger(c.id) || c.id < 1 || typeof c.cmd !== 'string') continue;
             if (c.id <= (state.get().last_cmd || 0)) continue;
             state.set({ last_cmd: c.id });
             this.onCommand(c);
@@ -179,4 +200,4 @@ class DispatchClient {
     }
 }
 
-module.exports = { DispatchClient, normalizeUrl };
+module.exports = { DispatchClient, normalizeUrl, localHost };

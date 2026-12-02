@@ -6,6 +6,10 @@
 // Från det vanliga nätet (nätkabel eller wifi) visar sidan bara läget: inställningarna görs i Dispatch eller på hotspoten.
 // Sidan har inga skript (fungerar i telefonernas inloggningsfönster) och laddar om sig själv medan något pågår.
 // MOTTAGARE_PORTAL_PORT byter porten och MOTTAGARE_PORTAL_OPEN=1 visar formulären oavsett adress (testerna).
+// 0.4.4: serienumret visas bara på mottagarens eget wifi (annars de fyra sista tecknen), koden bara medan mottagaren väntar
+// på godkännande, och sidan svarar bara när adressen i webbläsaren är en IP-adress eller ett namn som slutar på .local
+// (en annan webbplats kan då inte läsa sidan genom att peka sitt namn på mottagaren). Formulären tar inte emot anrop
+// från andra webbplatser (Origin och Sec-Fetch-Site).
 // ============================================================================
 'use strict';
 
@@ -13,6 +17,24 @@ const http = require('http');
 const { HOTSPOT_IP } = require('./net');
 const { normalizeUrl } = require('./dispatch');
 const log = require('./log')('SIDA');
+
+// Adressen som webbläsaren använde: en IP-adress, ett namn som slutar på .local eller ingen (äldre klienter)
+function hostAllowed(host) {
+    const h = String(host || '').toLowerCase();
+    if (!h) return true;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
+    if (/^\[[0-9a-f:.]+\]$/.test(h)) return true;
+    return /^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*\.local$/.test(h);
+}
+const hostOf = (req) => String(req.headers.host || '').replace(/:\d+$/, '');
+// Ett formulär från en annan webbplats har Origin (och i nya webbläsare Sec-Fetch-Site) med en annan adress
+function sameSite(req) {
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    return origin === `http://${HOTSPOT_IP}` || (req.headers.host && origin === `http://${req.headers.host}`);
+}
 
 const PORT = parseInt(process.env.MOTTAGARE_PORTAL_PORT, 10) || 80;
 const OPEN = process.env.MOTTAGARE_PORTAL_OPEN === '1';
@@ -53,7 +75,7 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
         let disp;
         if (!d.url) disp = '<span class="wait">Ingen Dispatch-adress är angiven.</span>';
         else if (!d.state) disp = `<span class="wait">Anmäler sig till ${esc(d.url)} …</span>`;
-        else if (d.state === 'pending') disp = `<span class="wait">Väntar på godkännande.</span><div class="code">${esc(d.pair_code)}</div>
+        else if (d.state === 'pending') disp = `<span class="wait">Väntar på godkännande.</span>${d.pair_code ? `<div class="code">${esc(d.pair_code)}</div>` : ''}
             <p class="hint">Godkänn mottagaren i Dispatch: Adminportalen → Mottagare. Kontrollera att koden är densamma.</p>`;
         else disp = `<span class="ok">Godkänd i Dispatch.</span>`;
         if (d.last_error) disp += `<div class="bad">${esc(d.last_error)}</div>`;
@@ -71,7 +93,7 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
             <dt>Nät</dt><dd>${netText}</dd>
             <dt>Mottagning</dt><dd>${sdrText}</dd>
             <dt>Version</dt><dd>${esc(version)}</dd>
-            <dt>Serienummer</dt><dd>${esc(hwId)}</dd></dl></section>`;
+            <dt>Serienummer</dt><dd>${esc(setup ? hwId : '…' + String(hwId || '').slice(-4))}</dd></dl></section>`;
         if (!setup) {
             body += `<section><p class="hint">Inställningarna ändras i Dispatch (Adminportalen → Mottagare). Wifi och Dispatch-adress ändras på mottagarens eget wifi
                 ${esc(n.ssid)}, som startar när mottagaren inte har någon anslutning.</p></section>`;
@@ -129,10 +151,12 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
         try {
             const setup = setupAllowed(req);
             if (setup) net.touch();
-            const host = String(req.headers.host || '').replace(/:\d+$/, '');
+            const host = hostOf(req);
             const u = new URL(req.url, 'http://x');
             // Captive portal: andra namn och adresser på hotspoten skickas till sidan
             if (setup && !OPEN && host && host !== HOTSPOT_IP) return redirect(res, `http://${HOTSPOT_IP}/`);
+            // 0.4.4: från det vanliga nätet bara med en IP-adress eller ett .local-namn
+            if (!hostAllowed(host)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('Öppna sidan med mottagarens IP-adress.'); }
             if (req.method === 'GET' && u.pathname === '/') {
                 const n = net.info();
                 if (setup) { try { n.savedList = await net.savedNetworks(); } catch (e) { n.savedList = []; } }
@@ -142,10 +166,12 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
             if (req.method === 'GET' && u.pathname === '/status.json') {
                 res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
                 const d = dispatch.info();
-                return res.end(JSON.stringify({ version, dispatch: { url: d.url, state: d.state, pair_code: d.pair_code, last_error: d.last_error }, sdr: sdr.status(),
+                return res.end(JSON.stringify({ version, dispatch: { url: d.url, state: d.state, pair_code: d.state === 'pending' ? d.pair_code : null, last_error: d.last_error }, sdr: sdr.status(),
                     net: (({ eth, hotspot, wifi, ssid }) => ({ eth, hotspot, wifi, ssid }))(net.info()) }));
             }
             if (req.method === 'POST' && setup) {
+                // 0.4.4: inga formulär från andra webbplatser
+                if (!sameSite(req)) { log('formulär från en annan webbplats stoppades'); return send(res, 403, html('<p>Formuläret kom från en annan webbplats.</p>', 0)); }
                 const f = await readForm(req);
                 if (u.pathname === '/wifi') {
                     const ssid = String(f.ssid_manual || '').trim() || String(f.ssid || '').trim();
@@ -167,7 +193,7 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
                 }
                 if (u.pathname === '/dispatch') {
                     const url = normalizeUrl(f.url);
-                    if (url === null || url === '') flash = { ok: false, text: 'Adressen är inte giltig. Skriv till exempel https://dispatch.exempel.se' };
+                    if (url === null || url === '') flash = { ok: false, text: 'Adressen är inte giltig. Skriv till exempel https://dispatch.exempel.se. http fungerar bara för adresser i det lokala nätet.' };
                     else { dispatch.setUrl(url); flash = { ok: true, text: `Dispatch-adressen är sparad. Mottagaren anmäler sig till ${url}.` }; log(`ny Dispatch-adress ${url}`); }
                     return redirect(res, '/');
                 }
@@ -187,4 +213,4 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
     return server;
 }
 
-module.exports = { createPortal };
+module.exports = { createPortal, hostAllowed };

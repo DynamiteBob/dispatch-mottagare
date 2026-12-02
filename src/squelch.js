@@ -45,7 +45,7 @@ class Squelch {
     setConfig(c) {
         this.squelchDb = Number.isFinite(Number(c.squelch_db)) ? Number(c.squelch_db) : 10;
         this.record = c.record !== false;
-        this.maxSamples = Math.round((Number(c.record_max_s) || 30) * this.rate);
+        this.maxSamples = Math.round(Math.min(60, Math.max(5, Number(c.record_max_s) || 30)) * this.rate);   // 0.4.4: högst 60 s
         this.freq = Number(c.freq_hz) || 0;
     }
     reset() {

@@ -47,6 +47,11 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
   Aurora-meddelandet; `src/msgqueue.js` är kön för meddelandena (`meddelanden.json`). Dispatch tolkar om rådata själv
   (`radio90.js` i Dispatch-repot), så ett fel i tolkningen kan rättas i Dispatch utan att mottagarna uppdateras.
   Formatet: `docs/aurora-ffsk.md`. Inställningarna `decode` (förvalt på) och `record` styr avkodning och inspelning var för sig.
+- `src/config.js` (0.4.4): `checkConfig()` kontrollerar inställningarna från Dispatch med samma regler som `cleanConfig()` i Dispatchs `mottagare.js`
+  (ändras reglerna där ska de ändras här också). `handle()` i `src/dispatch.js` avvisar hela inställningen vid ett fel värde och kör bara kommandon med
+  heltals-id; `pair_code` tas bort vid godkännandet. `normalizeUrl()` godtar http bara för `localHost()` (privata IP-adresser, localhost, `.local`).
+  `src/portal.js`: `hostAllowed()` (403 för andra namn än IP-adresser och `.local`), `sameSite()` för formulären (Origin, Sec-Fetch-Site), serienumret helt
+  bara på hotspoten. Test: `test/test_sakerhet044.js`.
 - `src/system.js` läser datorns uppgifter, och sedan 0.3.2 om klockan är synkad (`timedatectl`, `MOTTAGARE_TIMEDATECTL` i testerna).
   Livssignalen har `clock: { synced, now }`; Dispatch räknar ut skillnaden. Ramar med färre än fyra kodord skickas inte (`decoder.incomplete`).
 - `bin/uppdatera.sh` uppdaterar och går tillbaka om den nya versionen inte skriver `/run/dispatch-mottagare/ok`.
