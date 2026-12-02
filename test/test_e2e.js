@@ -119,9 +119,9 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
 
         // 3. Frekvens och inspelningar
         const t0 = Date.now();
-        r = await s.request('PUT', `/api/admin/mottagare/${id}`, { config: { freq_hz: 69718750 } }, ADM);
+        r = await s.request('PUT', `/api/admin/mottagare/${id}`, { config: { freq_hz: 71237500 } }, ADM);
         check('frekvensen sparas', r.status === 200, r.json);
-        const started = await until(() => sdrArgs().some(l => /^-f 69778750 -s 240000 -b 16384 -g 40\.2 -$/.test(l)), 3000, 50);
+        const started = await until(() => sdrArgs().some(l => /^-f 71297500 -s 240000 -b 16384 -g 40\.2 -$/.test(l)), 3000, 50);
         check('rtl_sdr startar med kanalen + 60 kHz och fast förstärkning inom 1,5 s', !!started && Date.now() - t0 < 1500, { ms: Date.now() - t0, args: sdrArgs() });
         const running = await until(async () => { const x = (await list())[0]; return x.status.sdr.state === 'running' && x.config_applied ? x : null; }, 5000);
         check('Dispatch: Lyssnar och inställningarna är hämtade', !!running, running && running.status);
@@ -129,7 +129,7 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
         check('en inspelning kommer fram', !!rec, out.slice(-600));
         if (rec) {
             const x = rec[rec.length - 1];
-            check('inspelningen har frekvens, längd och nivå', x.freq_hz === 69718750 && x.duration_ms >= 900 && x.duration_ms <= 2200 && x.level_db > 10, x);
+            check('inspelningen har frekvens, längd och nivå', x.freq_hz === 71237500 && x.duration_ms >= 900 && x.duration_ms <= 2200 && x.level_db > 10, x);
             const w = await fetch(`${s.base}/api/admin/mottagare/recordings/${x.id}/wav`, { headers: { authorization: 'Bearer ' + ADM } });
             const wavFile = readWav(Buffer.from(await w.arrayBuffer()));
             check('WAV-filen: 24 kHz och samma längd', wavFile.rate === 24000 && Math.abs(wavFile.samples.length / 24 - x.duration_ms) < 30, { rate: wavFile.rate, n: wavFile.samples.length });
@@ -186,7 +186,7 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
         check('förstärkning och ppm: rtl_sdr startas om med -g 30.7 -p -3', !!(await until(() => sdrArgs().slice(-1)[0].includes('-g 30.7 -p -3'), 3000, 50)), sdrArgs());
         // Endast ljud (reserven): rtl_fm, ingen signalstyrka
         r = await s.request('PUT', `/api/admin/mottagare/${id}`, { config: { rx_mode: 'fm' } }, ADM);
-        check('Endast ljud: rtl_fm startar', !!(await until(() => rtlArgs().some(l => /^-f 69718750 -M fm -s 24000 -E dc -g 30\.7 -p -3 -$/.test(l)), 3000, 50)), rtlArgs());
+        check('Endast ljud: rtl_fm startar', !!(await until(() => rtlArgs().some(l => /^-f 71237500 -M fm -s 24000 -E dc -g 30\.7 -p -3 -$/.test(l)), 3000, 50)), rtlArgs());
         const fm = await until(async () => { const x = (await list())[0].status.sdr; return x.mode === 'fm' && x.state === 'running' ? x : null; }, 5000);
         check('Endast ljud: livssignalen utan brusgolv', fm && fm.noise_dbfs === null, fm);
         r = await s.request('PUT', `/api/admin/mottagare/${id}`, { config: { rx_mode: 'iq' } }, ADM);

@@ -10,14 +10,14 @@ const net = { touch() {}, info: () => ({ eth: false, hotspot: false, wifi: { con
               savedNetworks: async () => [], saveWifi() { return true; } };
 let dstate = 'pending';
 const dispatch = { info: () => ({ url: 'https://dispatch.exempel.se', state: dstate, pair_code: 'K7F-29Q', last_error: null }), setUrl(u) { urlSet = u; } };
-const sdr = { status: () => ({ state: 'running', freq_hz: 69718750 }) };
+const sdr = { status: () => ({ state: 'running', freq_hz: 71237500 }) };
 const srv = createPortal({ version: '0.1.0', hwId: '10000000abcd9876', net, dispatch, sdr, stateGet: () => ({ name: 'Ljusdal' }) });
 setTimeout(async () => {
     try {
         const r = await fetch('http://127.0.0.1:8192/');
         const html = await r.text();
         check('sidan svarar från det vanliga nätet', r.status === 200);
-        check('koden och läget visas', html.includes('K7F-29Q') && html.includes('Lyssnar') && html.includes('69.71875 MHz'));
+        check('koden och läget visas', html.includes('K7F-29Q') && html.includes('Lyssnar') && html.includes('71.23750 MHz'));
         check('inga formulär', !html.includes('<form'));
         check('hänvisar till Dispatch och det egna wifi:t', html.includes('Adminportalen → Mottagare') && html.includes('Dispatch-mottagare-AB12'));
         check('nätets namn skrivs som text', html.includes('&lt;script&gt;') && !html.includes('<script>'));

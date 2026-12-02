@@ -32,8 +32,15 @@ case "${1:-} ${2:-}" in
         [ $# -eq 5 ] && [ "$3" = list ] && [ "$4" = --rescan ] && { [ "$5" = yes ] || [ "$5" = no ]; } || deny "device wifi" ;;
     "connection show")
         [ $# -eq 2 ] || { [ $# -eq 3 ] && name_ok "$3"; } || deny "connection show" ;;
-    "connection delete"|"connection down"|"connection up")
-        [ $# -eq 3 ] && name_ok "$3" || deny "$1 $2" ;;
+    "connection down"|"connection up")
+        # 0.4.5: bara hotspoten och wifi-nät som programmet har sparat
+        [ $# -eq 3 ] && name_ok "$3" && { [ "$3" = dispatch-mottagare-hotspot ] || [[ "$3" == dispatch-wifi-* ]]; } || deny "$1 $2" ;;
+    "connection delete")
+        # 0.4.5: andra anslutningar än hotspoten och programmets egna bara om de är wifi (inte nätkabeln eller en VPN)
+        [ $# -eq 3 ] && name_ok "$3" || deny "$1 $2"
+        if [ "$3" != dispatch-mottagare-hotspot ] && [[ "$3" != dispatch-wifi-* ]]; then
+            [ "$("$NMCLI" -g connection.type connection show "$3" 2>/dev/null)" = 802-11-wireless ] || deny "$1 $2 (inte wifi)"
+        fi ;;
     "connection add")
         shift 2
         [ $(( $# % 2 )) -eq 0 ] && [ $# -gt 0 ] || deny "connection add"

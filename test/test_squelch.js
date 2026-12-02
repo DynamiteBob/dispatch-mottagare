@@ -8,12 +8,12 @@ const check = (n, ok, x) => { console.log((ok ? 'OK   ' : 'FEL  ') + n + (ok || 
 
 const bits = Array.from({ length: 1200 }, (_, i) => (i * 7919 % 13) > 6 ? 1 : 0);
 let recs = [];
-let q = new Squelch({ config: { squelch_db: 10, record_max_s: 30, freq_hz: 69718750 }, onRecording: (r) => recs.push(r) });
+let q = new Squelch({ config: { squelch_db: 10, record_max_s: 30, freq_hz: 71237500 }, onRecording: (r) => recs.push(r) });
 q.push(L.toBuf(L.concat(L.noise(3, RATE), L.ffsk(bits, RATE), L.noise(2, RATE))));
 check('en inspelning av en sekund FFSK', recs.length === 1 && !recs[0].short, recs.map(r => r.duration_ms));
 const r = recs[0] || {};
 check('längden är signalen + förinspelning + eftersläp (1,0–1,8 s)', r.duration_ms >= 1000 && r.duration_ms <= 1800, r.duration_ms);
-check('frekvensen följer med', r.freq_hz === 69718750);
+check('frekvensen följer med', r.freq_hz === 71237500);
 check('signalen ligger långt under bruset (level_db > 15)', r.level_db > 15, r.level_db);
 check('squelchen är stängd efteråt', !q.open && q.status().noise_db !== null, q.status());
 

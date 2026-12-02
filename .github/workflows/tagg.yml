@@ -1,7 +1,8 @@
 # Skapar taggen och releasen för versionen i package.json när den ändras på main.
 # Taggen heter som versionen, utan v (till exempel 1.63.12). Releasens text är versionens avsnitt i CHANGELOG.md.
 # Taggen sätts på den commit där versionen ändrades, även om fler commits har kommit efter i samma push.
-# Finns taggen redan händer ingenting. Kan också köras för hand under Actions → Tagg och release → Run workflow.
+# Finns taggen redan händer ingenting. Kan också köras för hand under Actions → Tagg och release → Run workflow,
+# men bara på main (0.4.5): en tagg på en annan gren ska aldrig bli den senaste versionen.
 name: Tagg och release
 
 on:
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   tagg:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -88,10 +88,27 @@ try {
     commit('0.1.10', '0.1.10');
     code = runUpd();
     check('0.1.10 är nyare än 0.1.9', code === 0 && ver() === '0.1.10' && res().to === '0.1.10', [code, ver(), res()]);
+    // 0.4.5 (M17): en tagg på en annan gren, en lägre version och en tagg med fem siffror installeras inte
+    sh('git checkout -q -b sido', src);
+    commit('0.2.0', '0.2.0');
+    sh('git checkout -q main', src);
+    code = runUpd();
+    check('0.4.5: en tagg som bara finns på en annan gren installeras inte', code === 0 && ver() === '0.1.10' && /Redan senaste/.test(res().message), [code, ver(), res()]);
+    commit('99999.0.0', '99999.0.0');
+    code = runUpd();
+    check('0.4.5: en tagg med fem siffror räknas inte', code === 0 && ver() === '0.1.10', [code, ver(), res()]);
+    commit('0.1.11', '0.1.11');
+    code = runUpd();
+    check('0.4.5: nästa version på main installeras', code === 0 && ver() === '0.1.11' && res().to === '0.1.11', [code, ver(), res()]);
+    // Mottagaren har en nyare version än den senaste taggen på main (till exempel installerad för hand): ingen nedgradering
+    sh(`git -C ${opt} -c advice.detachedHead=false checkout -q 0.2.0`, tmp);
+    code = runUpd();
+    check('0.4.5: en lägre version installeras inte', code === 0 && ver() === '0.2.0' && /Redan senaste versionen \(0\.2\.0\)/.test(res().message), [code, ver(), res()]);
+    sh(`git -C ${opt} -c advice.detachedHead=false checkout -q 0.1.11`, tmp);
     // Inga taggar alls: fel, main används inte
     sh(`git -C ${opt} tag -l | xargs -r git -C ${opt} tag -d >/dev/null && git -C ${src} tag -l | xargs -r git -C ${src} tag -d >/dev/null`, tmp);
     code = runUpd();
-    check('utan taggar: fel och ingen ändring', code === 1 && ver() === '0.1.10' && res().ok === false && /ingen version att uppdatera till/.test(res().message), [code, ver(), res()]);
+    check('utan taggar: fel och ingen ändring', code === 1 && ver() === '0.1.11' && res().ok === false && /ingen version att uppdatera till/.test(res().message), [code, ver(), res()]);
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FEL` : '\nALLT OK');
 process.exit(fails ? 1 : 0);

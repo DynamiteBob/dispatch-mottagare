@@ -10,6 +10,16 @@ Rubrikerna under varje version:
 - **Ändrat** – funktioner som fungerar annorlunda än tidigare
 - **Rättat** – fel som har rättats
 
+## 0.4.5 – 2026-12-02
+
+Kräver ingen ny version av Dispatch.
+
+### Ändrat
+- Uppdateringen installerar bara en version som ligger på main på GitHub, och bara om den är nyare än den installerade. En version som bara finns på en annan gren installeras inte, och en mottagare byts aldrig till en äldre version. Versioner med fler än fyra siffror i någon del räknas inte.
+- `install.sh` väljer version på samma sätt. Är en nyare version redan installerad behålls den.
+- Programmet får starta om Pi:n bara utan tillägg till kommandot.
+- Programmet får bara starta och stänga sitt eget wifi och de wifi-nät det har sparat. Andra anslutningar får det bara ta bort om de är wifi-nät, så nätkabelns anslutning går inte att ta bort.
+
 ## 0.4.4 – 2026-12-02
 
 Kräver ingen ny version av Dispatch. Med Dispatch 1.69.17 eller senare kan en mottagare som fortfarande svarar inte heller ersättas av en ny anmälan med samma serienummer.

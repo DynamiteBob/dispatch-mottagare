@@ -52,15 +52,26 @@ fi
 for g in plugdev dialout; do getent group "$g" >/dev/null && usermod -aG "$g" "$USER_NAME"; done
 
 say "4/7 Hämtar programmet"
+OLDV=""
 if [ -d "$DIR/.git" ]; then
+    OLDV=$(node -p "require('$DIR/package.json').version" 2>/dev/null || true)
     git -C "$DIR" fetch --quiet --tags --force origin
 else
     rm -rf "$DIR"
     git clone --quiet "$REPO" "$DIR"
 fi
-TAG=$(git -C "$DIR" tag -l '[0-9]*' --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
-[ -n "$TAG" ] || { echo "Det finns ingen version att installera (inga taggar på GitHub)." >&2; exit 1; }
-git -C "$DIR" -c advice.detachedHead=false checkout --quiet --force "$TAG"
+# 0.4.5: bara taggar som ligger på main, och en installerad nyare version byts inte mot en äldre
+git -C "$DIR" fetch --quiet --force origin '+refs/heads/main:refs/remotes/origin/main'
+TAG=""
+for t in $(git -C "$DIR" tag -l '[0-9]*' --sort=-v:refname | grep -E '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' || true); do
+    if git -C "$DIR" merge-base --is-ancestor "refs/tags/$t^{commit}" refs/remotes/origin/main 2>/dev/null; then TAG=$t; break; fi
+done
+[ -n "$TAG" ] || { echo "Det finns ingen version att installera (inga taggar på main på GitHub)." >&2; exit 1; }
+if [ -n "$OLDV" ] && [ "$OLDV" != "$TAG" ] && [ "$(printf '%s\n%s\n' "$OLDV" "$TAG" | sort -V | tail -1)" = "$OLDV" ]; then
+    echo "Version $OLDV är installerad och är nyare än $TAG. Den behålls."
+else
+    git -C "$DIR" -c advice.detachedHead=false checkout --quiet --force "$TAG"
+fi
 chown -R root:root "$DIR"
 VERSION=$(node -p "require('$DIR/package.json').version")
 echo "Version $VERSION"

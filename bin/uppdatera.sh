@@ -56,19 +56,29 @@ install_system_files() {
 cd "$DIR" || { result false "?" "?" "Programmappen $DIR saknas."; exit 1; }
 PREV=$(git rev-parse HEAD)
 FROM=$(ver)
-if ! git fetch --quiet --tags --force origin 2>"$FETCHLOG"; then
+# 0.4.5: main hämtas uttryckligen, så att det går att kontrollera att taggen ligger på main
+if ! git fetch --quiet --tags --force origin '+refs/heads/main:refs/remotes/origin/main' 2>"$FETCHLOG"; then
     result false "$FROM" "$FROM" "Kunde inte hämta från GitHub: $(tail -1 "$FETCHLOG")"
     exit 1
 fi
 # 0.3.1: bara taggar som heter som en version (x.y.z, utan v); main används aldrig
-TARGET=$(git tag -l '[0-9]*' --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+# 0.4.5: bara taggar som ligger på main (en tagg på en annan gren installeras inte), högst fyra siffror per del
+TARGET=""
+for t in $(git tag -l '[0-9]*' --sort=-v:refname | grep -E '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' || true); do
+    if git merge-base --is-ancestor "refs/tags/$t^{commit}" refs/remotes/origin/main 2>/dev/null; then TARGET=$t; break; fi
+done
 if [ -z "$TARGET" ]; then
-    result false "$FROM" "$FROM" "Det finns ingen version att uppdatera till (inga taggar på GitHub)."
+    result false "$FROM" "$FROM" "Det finns ingen version att uppdatera till (inga taggar på main på GitHub)."
     exit 1
 fi
 NEW=$(git rev-parse "$TARGET^{commit}")
 if [ "$NEW" = "$PREV" ]; then
     result true "$FROM" "$FROM" "Redan senaste versionen ($FROM)."
+    exit 0
+fi
+# 0.4.5: bara en nyare version (en äldre kan ha fel som rättats sedan)
+if [ "$FROM" != "?" ] && [ "$(printf '%s\n%s\n' "$FROM" "$TARGET" | sort -V | tail -1)" != "$TARGET" -o "$FROM" = "$TARGET" ]; then
+    result true "$FROM" "$FROM" "Redan senaste versionen ($FROM). Den senaste på GitHub är $TARGET."
     exit 0
 fi
 git -c advice.detachedHead=false checkout --quiet --force "$TARGET" || { result false "$FROM" "$FROM" "Kunde inte byta till $TARGET."; exit 1; }

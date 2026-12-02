@@ -55,6 +55,10 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
 - `src/system.js` läser datorns uppgifter, och sedan 0.3.2 om klockan är synkad (`timedatectl`, `MOTTAGARE_TIMEDATECTL` i testerna).
   Livssignalen har `clock: { synced, now }`; Dispatch räknar ut skillnaden. Ramar med färre än fyra kodord skickas inte (`decoder.incomplete`).
 - `bin/uppdatera.sh` uppdaterar och går tillbaka om den nya versionen inte skriver `/run/dispatch-mottagare/ok`.
+  0.4.5: hämtar `+refs/heads/main:refs/remotes/origin/main` och tar den högsta taggen (`{1,4}` per del) som `merge-base --is-ancestor` main,
+  och bara om den är nyare än den installerade (`sort -V`). `install.sh` gör likadant och nedgraderar inte en befintlig installation.
+  `tagg.yml` körs bara på main. `systemd/sudoers`: `reboot ""` (inga argument). `bin/nmcli-dispatch`: `up`/`down` bara för hotspoten och
+  `dispatch-wifi-*`, `delete` för andra bara när `nmcli -g connection.type` är `802-11-wireless`.
 - `bin/dispatch-mottagare` är kommandoraden.
 
 Dispatch-sidan finns i `mottagare.js` och `radio90.js` i Dispatch-repot (API), "MOTTAGARE" och "RADIO 90 I ADMINPORTALEN" i

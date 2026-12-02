@@ -18,7 +18,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mottagare-nmcli-'));
 try {
     // En "nmcli" som bara skriver ut sina argument, och en kopia av skriptet som pekar på den
     const fake = path.join(tmp, 'nmcli');
-    fs.writeFileSync(fake, '#!/bin/bash\nprintf "%s|" "$@"\n', { mode: 0o755 });
+    // 0.4.5: frågan om anslutningens typ svarar wifi för namn som börjar på Wifi, annars kabel
+    fs.writeFileSync(fake, '#!/bin/bash\nif [ "$1 $2 $3 $4" = "-g connection.type connection show" ]; then case "$5" in Wifi*) echo 802-11-wireless ;; *) echo 802-3-ethernet ;; esac; exit 0; fi\nprintf "%s|" "$@"\n', { mode: 0o755 });
     const wrap = path.join(tmp, 'nmcli-dispatch');
     fs.writeFileSync(wrap, fs.readFileSync(path.join(ROOT, 'bin', 'nmcli-dispatch'), 'utf8').replace(/^NMCLI=\/usr\/bin\/nmcli$/m, `NMCLI=${fake}`), { mode: 0o755 });
     check('kopian pekar på den falska nmcli', fs.readFileSync(wrap, 'utf8').includes(`NMCLI=${fake}`));
@@ -39,7 +40,9 @@ try {
         ['connection', 'add', 'type', 'wifi', 'con-name', 'dispatch-wifi-Hemma', 'ssid', 'Hemma nät', 'connection.autoconnect', 'yes',
             'connection.autoconnect-priority', '10', 'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', 'ratt-losenord'],
         ['connection', 'add', 'type', 'wifi', 'con-name', 'dispatch-wifi-Kafe', 'ssid', 'Kafe', 'connection.autoconnect', 'yes', 'connection.autoconnect-priority', '10'],
-        ['--wait', '40', 'connection', 'up', 'dispatch-wifi-Hemma']
+        ['--wait', '40', 'connection', 'up', 'dispatch-wifi-Hemma'],
+        ['connection', 'delete', 'dispatch-wifi-Hemma'],
+        ['connection', 'delete', 'Wifi sparat i förväg']   // 0.4.5: ett sparat wifi-nät som programmet inte skapat går att ta bort
     ];
     for (const a of ALLOWED) {
         const r = run(a);
@@ -62,7 +65,12 @@ try {
         ['device', 'set', 'wlan0', 'managed', 'no'],
         ['networking', 'off'],
         ['radio', 'wifi', 'off'],
-        ['-t', '-f', 'DEVICE', 'device', 'wifi', 'connect', 'Hemma']
+        ['-t', '-f', 'DEVICE', 'device', 'wifi', 'connect', 'Hemma'],
+        // 0.4.5 (L73): kabeln och andra anslutningar
+        ['connection', 'delete', 'Wired connection 1'],
+        ['connection', 'up', 'some-vpn'],
+        ['connection', 'down', 'Wired connection 1'],
+        ['connection', 'up', 'Wifi sparat i förväg']
     ];
     for (const a of DENIED) {
         const r = run(a);
