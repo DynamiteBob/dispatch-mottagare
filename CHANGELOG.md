@@ -10,6 +10,20 @@ Rubrikerna under varje version:
 - **Ändrat** – funktioner som fungerar annorlunda än tidigare
 - **Rättat** – fel som har rättats
 
+## 0.5.0 – 2026-12-03
+
+Kräver Dispatch 1.70.1 eller senare.
+
+### Nytt
+- En Sepura-radio som ansluts till mottagarens USB kopplas till Dispatch. Dispatch sköter radion som om den satt i servern: radion hittas, godkänns i Adminportalen → Rakel och kan sedan skicka och ta emot SDS, status och positioner. Mottagaren skickar bara vidare det radion och Dispatch säger till varandra.
+- Flera Sepura-radior kan sitta på samma mottagare. Serieporten för J3 räknas aldrig som en Rakelradio.
+- Har mottagaren inte haft kontakt med Dispatch på två minuter ställer den om radion så att SDS och status visas i radion igen. När kontakten är tillbaka registrerar Dispatch radion på nytt. Det gäller även när mottagaren har startat om under tiden.
+- Det radion skickar medan Dispatch inte nås sparas (högst 512 kB) och skickas när kontakten är tillbaka.
+- Livssignalen har radiorna på mottagaren, och Dispatch visar dem i Adminportalen → Mottagare.
+
+### Ändrat
+- Inställningen Rakelradior (förvalt på) kommer från Dispatch. Är den av rör mottagaren inte radiorna.
+
 ## 0.4.5 – 2026-12-02
 
 Kräver ingen ny version av Dispatch.

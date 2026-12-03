@@ -9,6 +9,7 @@
 //  4. förstärkning ändras → rtl_sdr startas om med -g; squelch ändras → startas inte om; (0.4.0) Ställ in förstärkning
 //     automatiskt (resultatet i Dispatch), Endast ljud → rtl_fm, tillbaka till Signalstyrka;
 //     (0.4.1) källan Serieport: en $PNIGPS-rad från J3 (FIFO som port) syns som Radio 90 med mottagaren (J3)
+//     (0.5.0) en Rakelradio (falsk_radio.py ur Dispatch-repot) på USB hittas, godkänns i Dispatch och skickar och tar emot SDS genom mottagaren
 //  5. Starta om programmet (avslutas, startas igen med samma nyckel), Uppdatera (resultatet kommer tillbaka)
 //  6. mottagaren tystnar → Tyst i Dispatch och i aktivitetsloggen, tillbaka → kontakt igen
 //  7. borttagen i Dispatch → anmäler sig igen med en ny kod
@@ -39,6 +40,19 @@ const PORTAL = 8191;
 const F = path.join(__dirname, 'falska');
 const SDEV = path.join(tmp, 'dev');
 fs.mkdirSync(SDEV);
+// 0.5.0: en fejkad /sys/class/tty för Rakelradion (USB-enheten har tillverkare, produkt och serienummer)
+const RSYS = path.join(tmp, 'rsys'), RDEV = path.join(tmp, 'rdev'), RUSB = path.join(tmp, 'rusb');
+[RSYS, RDEV, RUSB].forEach(d => fs.mkdirSync(d));
+function plugRadio(name, target, serial) {
+    const dev = path.join(RUSB, `${name}-dev`), intf = path.join(dev, '1-1:1.0');
+    fs.mkdirSync(intf, { recursive: true });
+    fs.writeFileSync(path.join(dev, 'manufacturer'), 'Sepura\n');
+    fs.writeFileSync(path.join(dev, 'product'), 'SC21\n');
+    fs.writeFileSync(path.join(dev, 'serial'), serial + '\n');
+    fs.mkdirSync(path.join(RSYS, name));
+    fs.symlinkSync(intf, path.join(RSYS, name, 'device'));
+    fs.symlinkSync(target, path.join(RDEV, name));
+}
 // 0.4.3: nmcli går genom bin/nmcli-dispatch (en kopia som pekar på den falska nmcli), så att allt programmet gör med nätet
 // också provar att skriptet släpper igenom det
 const NMCLI_WRAP = path.join(tmp, 'nmcli-dispatch');
@@ -48,7 +62,7 @@ const sdrArgs = () => { try { return fs.readFileSync(SDR_LOG, 'utf8').trim().spl
 const nmCalls = () => { try { return fs.readFileSync(path.join(NM, 'calls.log'), 'utf8'); } catch (e) { return ''; } };
 const nmState = () => JSON.parse(fs.readFileSync(path.join(NM, 'state.json'), 'utf8'));
 
-let proc = null, lastExit = null, out = '';
+let proc = null, lastExit = null, out = '', rdev0 = null;
 function startPi() {
     lastExit = null;
     proc = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'main.js')], {
@@ -57,6 +71,7 @@ function startPi() {
             MOTTAGARE_SUDO: '', MOTTAGARE_NMCLI: NMCLI_WRAP, MOTTAGARE_RTL_FM: path.join(F, 'rtl_fm'), MOTTAGARE_RTL_SDR: path.join(F, 'rtl_sdr'), MOTTAGARE_SERIAL_DEVDIR: SDEV, MOTTAGARE_STTY: path.join(F, 'stty'), MOTTAGARE_UPDATER: path.join(F, 'uppdatera'), MOTTAGARE_TIMEDATECTL: path.join(F, 'timedatectl'),
             MOTTAGARE_HW_ID: '10000000e2e0ab12', MOTTAGARE_HB_MS: '1000', MOTTAGARE_BOOT_MS: '1500', MOTTAGARE_NET_TICK_MS: '300', MOTTAGARE_OK_MS: '500',
             FAKE_NM_DIR: NM, FAKE_RTL_LOG: RTL_LOG, FAKE_SDR_LOG: SDR_LOG,
+            MOTTAGARE_RAKEL_SYSFS: RSYS, MOTTAGARE_RAKEL_DEVDIR: RDEV, MOTTAGARE_RAKEL_SCAN_MS: '300', MOTTAGARE_RAKEL_LIST_MS: '1000',
             MOTTAGARE_SCAN_GAINS: '0.9,30,36.4,40.2,49.6', MOTTAGARE_SCAN_SKIP_MS: '200', MOTTAGARE_SCAN_MEASURE_MS: '500'
         }), stdio: ['ignore', 'pipe', 'pipe'] });
     proc.stdout.on('data', d => { out += d; });
@@ -210,6 +225,26 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
         r = await s.request('PUT', `/api/admin/mottagare/${id}`, { config: { source: 'sdr' } }, ADM);
         check('tillbaka till RTL-SDR', !!(await until(async () => { const x = (await list())[0].status; return x.source === 'sdr' && x.sdr.state === 'running'; }, 6000)));
         fs.closeSync(wfd);
+
+        // 0.5.0: Rakelradio på mottagarens USB
+        const radioEv = [];
+        const radio = spawn('python3', [path.join(DISPATCH, 'test', 'falsk_radio.py'), '3', '0'], { stdio: ['pipe', 'pipe', 'inherit'], env: Object.assign({}, process.env, { FALSK_ITSI: '240000107101007' }) });
+        const rdev = await new Promise((ok) => { let b = ''; radio.stdout.on('data', (c) => { b += c; let i; while ((i = b.indexOf('\n')) >= 0) { const l = b.slice(0, i); b = b.slice(i + 1); if (!rdev0) { rdev0 = l.trim(); ok(rdev0); } else radioEv.push(l); } }); });
+        plugRadio('ttyACM0', rdev, 'SEPE2E01');
+        const pending = await until(async () => ((await s.request('GET', '/api/pei/radios', undefined, ADM)).json.radios || []).find(x => x.place === 'receiver' && /7101007$/.test(x.itsi || '') && x.state === 'ny'), 15000, 300);
+        check('Rakel: radion på USB hittas av Dispatch genom mottagaren (väntar på godkännande)', !!pending, ((await s.request('GET', '/api/pei/radios', undefined, ADM)).json.radios || []));
+        const lr = await until(async () => { const x = (await list())[0].status.rakel; return x && x.radios.length === 1 && x.radios[0].open ? x : null; }, 5000);
+        check('Rakel: livssignalen har radion', !!lr && lr.radios[0].key === 's:SEPE2E01', (await list())[0].status.rakel);
+        r = await s.request('POST', `/api/pei/radios/${pending.radio_id}/approve`, { name: 'Radio på Pi' }, ADM);
+        const onRk = await until(async () => ((await s.request('GET', '/api/pei/radios', undefined, ADM)).json.radios || []).find(x => x.radio_id === pending.radio_id && x.state === 'ansluten'), 15000, 300);
+        check('Rakel: godkänd och ansluten genom mottagaren', !!onRk && radioEv.some(e => /^CMD AT\+CTSP=1,3,130/.test(e)), radioEv.slice(-10));
+        r = await s.request('POST', '/api/pei/send', { to: '7201504', text: 'Hej via Pi', radio_id: pending.radio_id }, ADM);
+        check('Rakel: SDS från Dispatch når radion', r.status === 200 && !!(await until(() => radioEv.some(e => /^CMGS 7201504 /.test(e)), 5000)), r.json);
+        const pdu = '8200070148656A2066726E2050692E';   // "Hej från Pi." (påhittad avsändare 7201504)
+        radio.stdin.write(`INJECT +CTSDSR: 12,7201504,0,7101007,0,${(pdu.length / 2) * 8}|${pdu}\n`);
+        const inMsg = await until(async () => ((await s.request('GET', '/api/pei', undefined, ADM)).json.messages || []).find(m => m.direction === 'in' && m.radio_id === pending.radio_id), 6000, 300);
+        check('Rakel: SDS till radion kommer fram i Dispatch', !!inMsg, inMsg);
+        radio.kill();
 
         // 5. Kommandon
         r = await s.request('POST', `/api/admin/mottagare/${id}/command`, { cmd: 'restart' }, ADM);

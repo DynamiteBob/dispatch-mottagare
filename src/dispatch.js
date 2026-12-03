@@ -9,6 +9,9 @@
 //  - Inspelningar: POST /api/mottagare/recordings (audio/wav) från kön, den äldsta först.
 //  - Avkodade meddelanden (0.2.0): POST /api/mottagare/messages { messages: [...] }, högst 50 åt gången, direkt när de
 //    avkodats och annars var 2:a sekund tills kön är tom.
+//  - Rakelradior (0.5.0, Dispatch 1.70.1): radiornas bytes med POST /api/mottagare/rakel { boot, seq, radios, data: [{ key, b64 }] }
+//    direkt när radion skickat något (och var 10:e sekund med bara listan), och det Dispatch skriver till radiorna med long polling
+//    GET /api/mottagare/rakel/poll?b=<Dispatchs boot>&ack=<senaste skrivningen>. Se rakel.js.
 // Efter ett fel väntar den 3 s, sedan längre (högst 60 s).
 // ============================================================================
 'use strict';
@@ -20,6 +23,9 @@ const log = require('./log')('DISPATCH');
 const HB_MS = parseInt(process.env.MOTTAGARE_HB_MS, 10) || 30000;
 const POLL_TIMEOUT_MS = 45000;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const RAKEL_LIST_MS = parseInt(process.env.MOTTAGARE_RAKEL_LIST_MS, 10) || 10000;
+const RAKEL_POST_MAX = 96 * 1024;   // byte från radiorna per sändning (Dispatch tar högst 200 kB JSON)
+const BOOT = require('crypto').randomBytes(6).toString('hex');
 
 // 0.4.4: http bara för adresser i det lokala nätet (privata IP-adresser, localhost och namn som slutar på .local),
 // annars kan någon på vägen läsa mottagarens nyckel
@@ -45,8 +51,9 @@ function normalizeUrl(input) {
 }
 
 class DispatchClient {
-    constructor({ version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs }) {
-        Object.assign(this, { version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs });
+    constructor({ version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs, rakel }) {
+        Object.assign(this, { version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs, rakel });
+        this.rk = { seq: 0, inflight: null, sending: false, timer: null, listAt: 0, ack: 0, boot: null, ctrl: null, backoff: 2000, lastError: null };
         this.sendingMsgs = false;
         this.stopped = false;
         this.ctrl = null;
@@ -62,10 +69,11 @@ class DispatchClient {
     }
     start() {
         this.pollLoop();
+        if (this.rakel) { this.rakelLoop(); this.rkList = setInterval(() => this.rakelSend(), RAKEL_LIST_MS); }
         this.hb = setInterval(() => this.heartbeat(), HB_MS);
         this.up = setInterval(() => { this.uploadNext(); this.uploadMessages(); }, 2000);
     }
-    stop() { this.stopped = true; clearInterval(this.hb); clearInterval(this.up); if (this.ctrl) this.ctrl.abort(); }
+    stop() { this.stopped = true; clearInterval(this.hb); clearInterval(this.up); clearInterval(this.rkList); if (this.ctrl) this.ctrl.abort(); if (this.rk.ctrl) this.rk.ctrl.abort(); }
     // Ny Dispatch-adress från inställningssidan: nyckeln glöms och mottagaren anmäler sig på nytt
     setUrl(url) {
         state.set({ dispatch_url: url, token: undefined, receiver_id: undefined, state: undefined, pair_code: undefined, last_cmd: undefined });
@@ -81,13 +89,14 @@ class DispatchClient {
         if (body !== undefined && !Buffer.isBuffer(body)) { body = JSON.stringify(body); headers['content-type'] = 'application/json'; }
         const ctrl = new AbortController();
         if (o.poll) this.ctrl = ctrl;
+        if (o.rkPoll) this.rk.ctrl = ctrl;
         const t = setTimeout(() => ctrl.abort(), o.timeout || 20000);
         try {
             const res = await fetch(s.dispatch_url + path, { method, headers, body, signal: ctrl.signal });
             let json = {};
             try { json = await res.json(); } catch (e) { /* inget JSON */ }
             return { status: res.status, json };
-        } finally { clearTimeout(t); if (this.ctrl === ctrl) this.ctrl = null; }
+        } finally { clearTimeout(t); if (this.ctrl === ctrl) this.ctrl = null; if (this.rk.ctrl === ctrl) this.rk.ctrl = null; }
     }
     errText(e) {
         const c = e && e.cause && e.cause.code;
@@ -158,6 +167,74 @@ class DispatchClient {
             if (c.id <= (state.get().last_cmd || 0)) continue;
             state.set({ last_cmd: c.id });
             this.onCommand(c);
+        }
+    }
+    // ---------- Rakelradior (0.5.0) ----------
+    rakelReady() {
+        const s = state.get();
+        return !!(this.rakel && this.rakel.enabled && s.dispatch_url && s.token && s.state === 'approved');
+    }
+    // Radion har skickat något: skickas inom 30 ms (det som kommer under tiden följer med)
+    rakelSoon() {
+        if (this.rk.timer) return;
+        this.rk.timer = setTimeout(() => { this.rk.timer = null; this.rakelSend(); }, 30);
+    }
+    async rakelSend() {
+        if (!this.rakelReady() || this.rk.sending) return;
+        this.rk.sending = true;
+        try {
+            for (;;) {
+                // Det som inte kom fram skickas igen med samma nummer, så att Dispatch inte tar emot det två gånger
+                if (!this.rk.inflight) {
+                    const items = this.rakel.take(RAKEL_POST_MAX);
+                    this.rk.inflight = { seq: ++this.rk.seq, items };
+                }
+                const f = this.rk.inflight;
+                const body = { boot: BOOT, seq: f.seq, radios: this.rakel.list(), data: f.items.map(x => ({ key: x.key, b64: x.buf.toString('base64') })) };
+                const r = await this.req('POST', '/api/mottagare/rakel', { body, timeout: 15000 });
+                if (r.status !== 200) {
+                    // 409 = avstängt eller inte godkänd: det som väntar kastas inte, men skickas först när Dispatch tar emot det
+                    this.rk.lastError = r.json.error || `Dispatch svarade ${r.status}.`;
+                    if (r.status === 400 || r.status === 413) { this.rk.inflight = null; log(`radiornas data avvisades: ${this.rk.lastError}`); }
+                    break;
+                }
+                this.rakel.contact();
+                this.rk.lastError = null;
+                this.rk.listAt = Date.now();
+                this.rk.inflight = null;
+                if (!this.rakel.out.length) break;
+            }
+        } catch (e) {
+            // Ingen kontakt: det som skickades ligger kvar i inflight och skickas igen
+        } finally {
+            this.rk.sending = false;
+            if (this.rk.inflight || (this.rakel && this.rakel.out.length)) setTimeout(() => this.rakelSend(), 2000);
+        }
+    }
+    async rakelLoop() {
+        while (!this.stopped) {
+            if (!this.rakelReady() || !this.rakel.hasRadios()) { await sleep(1000); continue; }
+            try {
+                const q = `b=${encodeURIComponent(this.rk.boot || '')}&ack=${this.rk.ack}`;
+                const r = await this.req('GET', `/api/mottagare/rakel/poll?${q}`, { timeout: POLL_TIMEOUT_MS, rkPoll: true });
+                if (r.status !== 200) throw Object.assign(new Error(r.json.error || `Dispatch svarade ${r.status}.`), { http: true });
+                this.rakel.contact();
+                this.rk.backoff = 2000;
+                const j = r.json || {};
+                // Dispatch har startat om: numreringen börjar om
+                if (typeof j.boot === 'string' && j.boot !== this.rk.boot) { this.rk.boot = j.boot; this.rk.ack = 0; }
+                for (const w of Array.isArray(j.writes) ? j.writes : []) {
+                    if (!w || !Number.isSafeInteger(w.n) || w.n <= this.rk.ack || typeof w.key !== 'string') continue;
+                    this.rk.ack = w.n;
+                    if (w.reopen === true) { this.rakel.reopen(w.key); continue; }
+                    if (typeof w.b64 !== 'string' || w.b64.length > 400000) continue;
+                    await this.rakel.write(w.key, Buffer.from(w.b64, 'base64'));
+                }
+            } catch (e) {
+                if (this.stopped) return;
+                await sleep(this.rk.backoff);
+                this.rk.backoff = Math.min(10000, this.rk.backoff * 2);
+            }
         }
     }
     async heartbeat() {

@@ -23,6 +23,7 @@ const RULES = {
     squelch_db: (v) => isNum(v) && v >= 3 && v <= 40,
     record: (v) => typeof v === 'boolean',
     decode: (v) => typeof v === 'boolean',
+    rakel: (v) => typeof v === 'boolean',   // 0.5.0
     record_max_s: (v) => Number.isInteger(v) && v >= 5 && v <= 60,
     device: (v) => typeof v === 'string' && /^[A-Za-z0-9_.:-]{0,32}$/.test(v),
     hotspot_psk: (v) => typeof v === 'string' && (v === '' || /^[\x20-\x7e]{8,63}$/.test(v))

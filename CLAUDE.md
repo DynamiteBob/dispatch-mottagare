@@ -42,6 +42,14 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
   och programmet hänger när det avslutas. Rader med rätt kontrollsumma skickas som `{ source: 'j3', line, freq_hz }`; Dispatch tolkar dem (`parseJ3()` i
   `radio90.js`). Livssignalen: `source` och `serial` (läge, port, rader, kontrollsummefel, typer, de 15 senaste raderna, portarna). Med Serieport står `sdr.js`
   i läget `off`. `MOTTAGARE_SERIAL_DEVDIR` och `MOTTAGARE_STTY` byts i testerna (`test/falska/stty`, porten är en FIFO).
+- `src/rakel.js` (0.5.0, Dispatch 1.70.1): Sepura-radior på USB (`/sys/class/tty`, tillverkare eller produkt Sepura, nyckeln `s:<serienummer>` eller `p:<port>`,
+  aldrig J3-porten). Porten öppnas i rått läge som i Dispatchs `pei.js`; mottagaren tolkar inga AT-kommandon. `src/dispatch.js` skickar radions bytes med
+  `POST /api/mottagare/rakel` (`boot`, `seq`, `radios`, `data` [{ key, b64 }], högst 96 kB åt gången, det som inte kom fram skickas igen med samma `seq`) och hämtar
+  det Dispatch skriver med `GET /api/mottagare/rakel/poll?b=&ack=` (`writes` [{ n, key, b64 }] eller `{ reopen: true }`). `gen` ökar när porten öppnas igen eller
+  profilerna återställts; Dispatch startar då om sessionen. AT+CTSP som Dispatch skickar sparas (`rakel_profiles` i state.json); utan kontakt på
+  `MOTTAGARE_RAKEL_RESTORE_MS` (2 min) skrivs `AT+CTSP=0,<l1>,<l2>` och svaren skickas inte vidare. Bufferten mot Dispatch är högst 512 kB. Inställningen `rakel`
+  (förvalt på). Livssignalen: `rakel` (radior, buffrat, kastat, `restored_at`). Testerna: `test/test_rakel.js` (pseudoterminal), Rakel-delen i `test/test_e2e.js`
+  (`falsk_radio.py` ur Dispatch-repot, `MOTTAGARE_RAKEL_SYSFS`/`_DEVDIR`/`_SCAN_MS`/`_LIST_MS`).
 - `src/ffsk.js` avkodar FFSK (0.2.0). `src/ffskstream.js` (0.3.0) kör avkodaren på hela ljudströmmen i fönster om 2 s med
   0,6 s överlapp, oberoende av squelchen; squelchen (`src/squelch.js`) styr bara inspelningarna. `src/aurora.js` tolkar
   Aurora-meddelandet; `src/msgqueue.js` är kön för meddelandena (`meddelanden.json`). Dispatch tolkar om rådata själv
