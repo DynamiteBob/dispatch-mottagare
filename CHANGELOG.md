@@ -10,6 +10,21 @@ Rubrikerna under varje version:
 - **Ändrat** – funktioner som fungerar annorlunda än tidigare
 - **Rättat** – fel som har rättats
 
+## 0.6.0 – 2026-12-04
+
+Kräver Dispatch 1.71.2 eller senare för wifi-näten. Med en äldre Dispatch fungerar allt annat som förut.
+
+### Nytt
+- Mottagaren tar emot wifi-nät från listan Betrodda wifi-nät i Dispatch (Adminportalen → Mottagare). Näten som har valts för mottagaren sparas i NetworkManager och provas i listans ordning, före nät som sparats på inställningssidan. En mottagare kan på så sätt förberedas för ett annat nät innan den flyttas.
+- Dolda nät och nät som bara har WPA3 går att använda.
+- Tas ett nät bort i Dispatch medan mottagaren är ansluten genom det, behåller mottagaren anslutningen. Nätet tas bort när mottagaren har lämnat det.
+- Dispatch ser vilka nät som är sparade på mottagaren och kan ta bort ett nät som sparats på inställningssidan eller när Pi:n installerades, utom nätet som används.
+
+### Ändrat
+- Lösenorden till näten från Dispatch finns bara i NetworkManager, inte i mottagarens egen fil.
+- Inställningssidan visar näten från Dispatch under Sparade nät, men de tas bort i Dispatch.
+- nmcli-skriptet släpper igenom det som behövs för näten från Dispatch: anslutningar som heter `dispatch-net-<nummer>` får ändras, och bara deras wifi-inställningar.
+
 ## 0.5.0 – 2026-12-03
 
 Kräver Dispatch 1.70.1 eller senare.

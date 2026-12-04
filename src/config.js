@@ -42,4 +42,21 @@ function checkConfig(input) {
     return bad.length ? { error: `fel värde i ${bad.join(', ')}` } : { config: out };
 }
 
-module.exports = { checkConfig };
+// 0.6.0 (Dispatch 1.71.2): wifi-näten från Dispatch, samma regler som i Dispatchs mottagare.js (cleanSsid, pskOk).
+// Ger { networks } eller { error }; ett fel avvisar hela listan och de sparade näten står kvar.
+function checkWifi(input) {
+    if (!input || typeof input !== 'object' || !Number.isSafeInteger(input.version) || !Array.isArray(input.networks) || input.networks.length > 50) return { error: 'wifi-listan har fel form' };
+    const out = [];
+    for (const n of input.networks) {
+        const ok = n && typeof n === 'object' && Number.isSafeInteger(n.id) && n.id > 0 && Number.isSafeInteger(n.rev) &&
+            typeof n.ssid === 'string' && n.ssid && !/[\x00-\x1f\x7f]/.test(n.ssid) && Buffer.byteLength(n.ssid, 'utf8') <= 32 &&
+            typeof n.psk === 'string' && (/^[\x20-\x7e]{8,63}$/.test(n.psk) || /^[0-9A-Fa-f]{64}$/.test(n.psk)) &&
+            (n.security === 'wpa' || n.security === 'wpa3') && typeof n.hidden === 'boolean' && Number.isInteger(n.priority) && n.priority >= 0 && n.priority <= 999;
+        if (!ok) return { error: `fel värde i nätet ${n && Number.isSafeInteger(n.id) ? n.id : '?'}` };
+        if (out.some(x => x.id === n.id)) return { error: `nätet ${n.id} finns två gånger` };
+        out.push({ id: n.id, rev: n.rev, ssid: n.ssid, psk: n.psk, security: n.security, hidden: n.hidden, priority: n.priority });
+    }
+    return { networks: out };
+}
+
+module.exports = { checkConfig, checkWifi };

@@ -10,6 +10,8 @@
 //     automatiskt (resultatet i Dispatch), Endast ljud → rtl_fm, tillbaka till Signalstyrka;
 //     (0.4.1) källan Serieport: en $PNIGPS-rad från J3 (FIFO som port) syns som Radio 90 med mottagaren (J3)
 //     (0.5.0) en Rakelradio (falsk_radio.py ur Dispatch-repot) på USB hittas, godkänns i Dispatch och skickar och tar emot SDS genom mottagaren
+//     (0.6.0) betrodda wifi-nät från Dispatch: sparas med prioritet efter listans ordning, ändras, nätet som används tas bort först
+//     när mottagaren lämnat det, ett nät som sparats på mottagaren tas bort med kommandot wifi_remove
 //  5. Starta om programmet (avslutas, startas igen med samma nyckel), Uppdatera (resultatet kommer tillbaka)
 //  6. mottagaren tystnar → Tyst i Dispatch och i aktivitetsloggen, tillbaka → kontakt igen
 //  7. borttagen i Dispatch → anmäler sig igen med en ny kod
@@ -69,7 +71,7 @@ function startPi() {
         env: Object.assign({}, process.env, {
             MOTTAGARE_STATE_DIR: STATE, MOTTAGARE_RUN_DIR: RUN, MOTTAGARE_PORTAL_PORT: String(PORTAL), MOTTAGARE_PORTAL_OPEN: '1',
             MOTTAGARE_SUDO: '', MOTTAGARE_NMCLI: NMCLI_WRAP, MOTTAGARE_RTL_FM: path.join(F, 'rtl_fm'), MOTTAGARE_RTL_SDR: path.join(F, 'rtl_sdr'), MOTTAGARE_SERIAL_DEVDIR: SDEV, MOTTAGARE_STTY: path.join(F, 'stty'), MOTTAGARE_UPDATER: path.join(F, 'uppdatera'), MOTTAGARE_TIMEDATECTL: path.join(F, 'timedatectl'),
-            MOTTAGARE_HW_ID: '10000000e2e0ab12', MOTTAGARE_HB_MS: '1000', MOTTAGARE_BOOT_MS: '1500', MOTTAGARE_NET_TICK_MS: '300', MOTTAGARE_OK_MS: '500',
+            MOTTAGARE_HW_ID: '10000000e2e0ab12', MOTTAGARE_HB_MS: '1000', MOTTAGARE_BOOT_MS: '1500', MOTTAGARE_NET_TICK_MS: '300', MOTTAGARE_WIFI_SAVED_MS: '500', MOTTAGARE_OK_MS: '500',
             FAKE_NM_DIR: NM, FAKE_RTL_LOG: RTL_LOG, FAKE_SDR_LOG: SDR_LOG,
             MOTTAGARE_RAKEL_SYSFS: RSYS, MOTTAGARE_RAKEL_DEVDIR: RDEV, MOTTAGARE_RAKEL_SCAN_MS: '300', MOTTAGARE_RAKEL_LIST_MS: '1000',
             MOTTAGARE_SCAN_GAINS: '0.9,30,36.4,40.2,49.6', MOTTAGARE_SCAN_SKIP_MS: '200', MOTTAGARE_SCAN_MEASURE_MS: '500'
@@ -246,6 +248,47 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
         check('Rakel: SDS till radion kommer fram i Dispatch', !!inMsg, inMsg);
         radio.kill();
 
+        // 0.6.0: betrodda wifi-nät från Dispatch (påhittade nät och lösenord)
+        const W = async (m, p, b) => s.request(m, p, b, ADM);
+        r = await W('POST', '/api/admin/mottagare/wifi', { ssid: 'Insats Ljusdal', psk: 'insats-losen-1', hidden: true });
+        const wA = r.json.id;
+        r = await W('POST', '/api/admin/mottagare/wifi', { ssid: 'Reserv', psk: 'reserv-losen-1', security: 'wpa3' });
+        const wB = r.json.id;
+        r = await W('PUT', `/api/admin/mottagare/${id}/wifi`, { ids: [wA, wB] });
+        check('wifi: näten väljs för mottagaren', r.status === 200, r.json);
+        const nA = `dispatch-net-${wA}`, nB = `dispatch-net-${wB}`;
+        const saved1 = await until(() => { const sv = nmState().saved; return sv[nA] && sv[nB] ? sv : null; }, 6000);
+        check('wifi: näten sparas på mottagaren med prioritet efter ordningen', saved1 && saved1[nA].ssid === 'Insats Ljusdal' && saved1[nA].priority === '52' && saved1[nA].hidden === 'yes'
+              && saved1[nA].psk === 'insats-losen-1' && saved1[nA].key_mgmt === 'wpa-psk' && saved1[nB].priority === '51' && saved1[nB].key_mgmt === 'sae', saved1);
+        const ws1 = await until(async () => { const x = (await list())[0]; return x.wifi_applied && x.status.wifi && x.status.wifi.managed.length === 2 ? x : null; }, 6000);
+        check('wifi: Dispatch ser näten som sparade och nätet från inställningssidan', ws1 && ws1.status.wifi.managed.every(m => m.state === 'ok')
+              && ws1.status.wifi.saved.some(x => x.kind === 'local' && x.ssid === 'Hemma') && ws1.status.wifi.active === 'dispatch-wifi-Hemma', ws1 && ws1.status.wifi);
+        check('wifi: lösenorden finns inte i state.json', !/insats-losen-1|reserv-losen-1/.test(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')));
+        r = await W('POST', '/api/admin/mottagare/wifi/order', { ids: [wB, wA] });
+        check('wifi: ny ordning ger nya prioriteter', !!(await until(() => { const sv = nmState().saved; return sv[nB].priority === '52' && sv[nA].priority === '51'; }, 6000)), nmState().saved);
+        r = await W('PUT', `/api/admin/mottagare/wifi/${wA}`, { psk: 'nytt-insats-losen' });
+        check('wifi: nytt lösenord når mottagaren', !!(await until(() => nmState().saved[nA].psk === 'nytt-insats-losen', 6000)), nmState().saved[nA]);
+        // Mottagaren är ansluten genom Insats: nätet tas bort när den lämnar det
+        const nmS = nmState(); nmS.mode = 'wifi'; nmS.con = nA; nmS.ssid = 'Insats Ljusdal'; fs.writeFileSync(path.join(NM, 'state.json'), JSON.stringify(nmS));
+        await until(async () => (await list())[0].status.wifi.active === nA, 6000);
+        r = await W('PUT', `/api/admin/mottagare/${id}/wifi`, { ids: [wB] });
+        const rm = await until(async () => { const m = (await list())[0].status.wifi.managed.find(x => x.id === wA); return m && m.state === 'remove' ? m : null; }, 6000);
+        check('wifi: nätet som används står kvar med autoconnect no tills mottagaren lämnar det', rm && rm.active && nmState().saved[nA] && nmState().saved[nA].autoconnect === 'no', [rm, nmState().saved[nA]]);
+        const nmT = nmState(); nmT.con = 'dispatch-wifi-Hemma'; nmT.ssid = 'Hemma'; fs.writeFileSync(path.join(NM, 'state.json'), JSON.stringify(nmT));
+        check('wifi: nätet tas bort när mottagaren har lämnat det', !!(await until(() => !nmState().saved[nA], 6000)), Object.keys(nmState().saved));
+        // Ett nät som sparats på mottagaren (inte från Dispatch) tas bort med kommandot wifi_remove
+        const nmU = nmState(); nmU.saved['Gammalt nät'] = { ssid: 'Gammalt', psk: 'gammalt-losen', mode: 'infrastructure' }; fs.writeFileSync(path.join(NM, 'state.json'), JSON.stringify(nmU));
+        await until(async () => (await list())[0].status.wifi.active === 'dispatch-wifi-Hemma', 6000);
+        r = await W('POST', `/api/admin/mottagare/${id}/command`, { cmd: 'wifi_remove', name: 'dispatch-wifi-Hemma' });
+        check('wifi_remove: nätet som används nekas (409)', r.status === 409 && r.json.code === 'ACTIVE', r.json);
+        await until(async () => (await list())[0].status.wifi.saved.some(x => x.name === 'Gammalt nät'), 8000, 300);
+        r = await W('POST', `/api/admin/mottagare/${id}/command`, { cmd: 'wifi_remove', name: 'Gammalt nät' });
+        check('wifi_remove: skickat', r.status === 200, r.json);
+        const wr = await until(async () => { const c = (await list())[0].commands[0]; return c.cmd === 'wifi_remove' && c.done_at ? c : null; }, 8000);
+        check('wifi_remove: nätet är borttaget på mottagaren', wr && wr.ok && !nmState().saved['Gammalt nät'], [wr, Object.keys(nmState().saved)]);
+        r = await W('DELETE', `/api/admin/mottagare/wifi/${wB}`);
+        check('wifi: ett nät som tas bort ur listan tas bort från mottagaren', !!(await until(() => !nmState().saved[nB], 6000)), Object.keys(nmState().saved));
+
         // 5. Kommandon
         r = await s.request('POST', `/api/admin/mottagare/${id}/command`, { cmd: 'restart' }, ADM);
         check('Starta om programmet: programmet avslutas med 0', (await until(() => lastExit !== null, 5000)) && lastExit === 0, { lastExit });
@@ -255,7 +298,8 @@ const form = (p, o) => portal(p, { method: 'POST', headers: { 'content-type': 'a
         startPi();   // som systemd gör
         check('efter omstarten: godkänd med samma nyckel, inställningarna gäller utan Dispatch', !!(await until(async () => (await pstat()).dispatch.state === 'approved', 8000))
               && JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8')).token === tokenBefore && sdrArgs().slice(-1)[0].includes('-g 30.7'));
-        check('inget nytt kommando körs efter omstarten', (await list())[0].commands[0].cmd === 'restart' && (await list())[0].commands.length === 2);
+        const cl = (await list())[0].commands;
+        check('inget nytt kommando körs efter omstarten', cl[0].cmd === 'restart' && cl.filter(c => c.cmd === 'restart').length === 1, cl);
         r = await s.request('POST', `/api/admin/mottagare/${id}/command`, { cmd: 'update' }, ADM);
         cmd = await until(async () => { const c = (await list())[0].commands[0]; return c.cmd === 'update' && c.done_at ? c : null; }, 12000, 300);
         check('Uppdatera: resultatet kommer tillbaka', cmd && cmd.ok === true && /Redan senaste/.test(cmd.message), cmd);

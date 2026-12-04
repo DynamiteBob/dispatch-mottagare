@@ -25,7 +25,17 @@ if (j === '-t -f DEVICE,TYPE,STATE,CONNECTION device') {
     delete s.saved[a[2]]; save();
 } else if (a[0] === 'connection' && a[1] === 'add') {
     const v = (k) => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
-    s.saved[v('con-name')] = { ssid: v('ssid'), psk: v('wifi-sec.psk'), mode: v('802-11-wireless.mode') || 'infrastructure' }; save();
+    // 0.6.0: näten från Dispatch skrivs med 802-11-wireless.ssid och har prioritet, dolt nät och key-mgmt
+    s.saved[v('con-name')] = { ssid: v('ssid') || v('802-11-wireless.ssid'), psk: v('wifi-sec.psk'), mode: v('802-11-wireless.mode') || 'infrastructure',
+        priority: v('connection.autoconnect-priority'), hidden: v('802-11-wireless.hidden'), key_mgmt: v('wifi-sec.key-mgmt'),
+        autoconnect: v('connection.autoconnect') || v('autoconnect') }; save();
+} else if (a[0] === 'connection' && a[1] === 'modify') {
+    const c = s.saved[a[2]];
+    if (!c) { process.stderr.write('Error: unknown connection\n'); process.exit(10); }
+    const MAP = { '802-11-wireless.ssid': 'ssid', 'wifi-sec.psk': 'psk', 'connection.autoconnect-priority': 'priority', '802-11-wireless.hidden': 'hidden',
+                  'wifi-sec.key-mgmt': 'key_mgmt', 'connection.autoconnect': 'autoconnect' };
+    for (let i = 3; i + 1 < a.length; i += 2) if (MAP[a[i]]) c[MAP[a[i]]] = a[i + 1];
+    save();
 } else if (a[0] === '--wait' && a[2] === 'connection' && a[3] === 'up') {
     const name = a[4], c = s.saved[name];
     if (!c) { process.stderr.write('Error: unknown connection\n'); process.exit(10); }
@@ -37,6 +47,8 @@ if (j === '-t -f DEVICE,TYPE,STATE,CONNECTION device') {
 } else if (j === '-t -f NAME,TYPE connection show') {
     for (const n of Object.keys(s.saved)) out(`${esc(n)}:802-11-wireless\n`);
     out('Kabel:802-3-ethernet\n');
+} else if (a[0] === '-g' && a[1] === 'connection.type' && a[2] === 'connection' && a[3] === 'show') {
+    out(s.saved[a[4]] ? '802-11-wireless\n' : a[4] === 'Kabel' ? '802-3-ethernet\n' : '');
 } else if (a[0] === '-t' && a[1] === '-g') {
     const c = s.saved[a[a.length - 1]];
     if (c) out(`${c.ssid}\n${c.mode}\n`);

@@ -4,6 +4,7 @@
 # men bara genom det här skriptet (/usr/local/sbin/dispatch-mottagare-nmcli, sudo-regeln i systemd/sudoers). Skriptet släpper
 # bara igenom de kommandon som src/net.js använder: läsa enheter, wifi-nät och sparade anslutningar, starta, stänga och ta bort
 # en anslutning, och skapa en wifi-anslutning med de inställningar som hotspoten och ett sparat wifi-nät behöver.
+# 0.6.0: wifi-näten från Dispatch heter dispatch-net-<id> och får också ändras (connection modify, bara deras egna inställningar).
 # Allt annat (till exempel att ändra andra anslutningar, lägga till VPN eller byta värdnamn) nekas med slutkod 2.
 # Testerna kör en kopia där raden NMCLI= pekar på den falska nmcli (test/falska/nmcli).
 # ============================================================================
@@ -24,6 +25,19 @@ while [ $# -gt 0 ]; do
     esac
 done
 name_ok() { [ -n "$1" ] && [ "${#1}" -le 200 ] && [ "${1#-}" = "$1" ]; }
+own_ok() { [ "$1" = dispatch-mottagare-hotspot ] || [[ "$1" == dispatch-wifi-* ]] || [[ "$1" =~ ^dispatch-net-[0-9]{1,15}$ ]]; }
+# 0.6.0: en inställning till ett wifi-nät från Dispatch (connection add och modify)
+wifi_kv() {
+    case "$1" in
+        802-11-wireless.ssid) [ -n "$2" ] && [ "${#2}" -le 32 ] || deny "$1" ;;
+        802-11-wireless.hidden) [ "$2" = yes ] || [ "$2" = no ] || deny "$1" ;;
+        connection.autoconnect) [ "$2" = yes ] || [ "$2" = no ] || deny "$1" ;;
+        connection.autoconnect-priority) [[ "$2" =~ ^-?[0-9]{1,3}$ ]] || deny "$1" ;;
+        wifi-sec.key-mgmt) [ "$2" = wpa-psk ] || [ "$2" = sae ] || deny "$1" ;;
+        wifi-sec.psk) [ "${#2}" -ge 8 ] && [ "${#2}" -le 64 ] || deny "$1" ;;
+        *) return 1 ;;
+    esac
+}
 
 case "${1:-} ${2:-}" in
     "device ")
@@ -33,12 +47,12 @@ case "${1:-} ${2:-}" in
     "connection show")
         [ $# -eq 2 ] || { [ $# -eq 3 ] && name_ok "$3"; } || deny "connection show" ;;
     "connection down"|"connection up")
-        # 0.4.5: bara hotspoten och wifi-nät som programmet har sparat
-        [ $# -eq 3 ] && name_ok "$3" && { [ "$3" = dispatch-mottagare-hotspot ] || [[ "$3" == dispatch-wifi-* ]]; } || deny "$1 $2" ;;
+        # 0.4.5: bara hotspoten och wifi-nät som programmet har sparat (0.6.0: även dispatch-net-<id>)
+        [ $# -eq 3 ] && name_ok "$3" && own_ok "$3" || deny "$1 $2" ;;
     "connection delete")
         # 0.4.5: andra anslutningar än hotspoten och programmets egna bara om de är wifi (inte nätkabeln eller en VPN)
         [ $# -eq 3 ] && name_ok "$3" || deny "$1 $2"
-        if [ "$3" != dispatch-mottagare-hotspot ] && [[ "$3" != dispatch-wifi-* ]]; then
+        if ! own_ok "$3"; then
             [ "$("$NMCLI" -g connection.type connection show "$3" 2>/dev/null)" = 802-11-wireless ] || deny "$1 $2 (inte wifi)"
         fi ;;
     "connection add")
@@ -58,10 +72,17 @@ case "${1:-} ${2:-}" in
                 ipv4.method) [ "$v" = shared ] || [ "$v" = auto ] || deny "$k" ;;
                 ipv4.addresses) [ "$v" = 10.42.0.1/24 ] || deny "$k" ;;
                 ipv6.method) [ "$v" = disabled ] || [ "$v" = auto ] || deny "$k" ;;
-                wifi-sec.key-mgmt) [ "$v" = wpa-psk ] || deny "$k" ;;
-                wifi-sec.psk) [ "${#v}" -ge 8 ] && [ "${#v}" -le 64 ] || deny "$k" ;;
-                *) deny "inställningen $k" ;;
+                *) wifi_kv "$k" "$v" || deny "inställningen $k" ;;
             esac
+        done ;;
+    "connection modify")
+        # 0.6.0: bara wifi-näten från Dispatch, och bara deras wifi-inställningar
+        [ $# -ge 5 ] && [[ "${3:-}" =~ ^dispatch-net-[0-9]{1,15}$ ]] || deny "$1 $2"
+        shift 3
+        [ $(( $# % 2 )) -eq 0 ] || deny "connection modify"
+        while [ $# -gt 0 ]; do
+            wifi_kv "$1" "$2" || deny "inställningen $1"
+            shift 2
         done ;;
     *)
         deny "${1:-} ${2:-}" ;;

@@ -53,6 +53,10 @@ Anslut med en telefon. Inställningssidan öppnas av sig själv (annars `http://
 
 Med nätkabel ansluten startar det egna wifi:t inte. Från det vanliga nätet visar sidan bara läget.
 
+## Wifi-nät från Dispatch
+
+Nät som ska användas på en annan plats kan läggas in i förväg i Dispatch (Adminportalen → Mottagare → Betrodda wifi-nät) och väljas för varje mottagare. Mottagaren sparar näten och provar dem i listans ordning, före nät som sparats på inställningssidan. Det kräver Dispatch 1.71.2 och mottagaren 0.6.0.
+
 ## Kommandoraden
 
 ```

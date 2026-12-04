@@ -12,6 +12,9 @@
 //    och felet visas på inställningssidan.
 // Telefoner som ansluter till hotspoten får inställningssidan av sig själva: NetworkManagers dnsmasq svarar 10.42.0.1 på
 // alla namn (/etc/NetworkManager/dnsmasq-shared.d/dispatch-mottagare.conf, från install.sh).
+//  - 0.6.0: wifi-näten från Dispatch (Betrodda wifi-nät) sparas som dispatch-net-<id> med prioritet efter listans ordning.
+//    Lösenorden finns bara i NetworkManager; state.json har bara id, rev och prioritet. Ett nät som tas bort i Dispatch medan
+//    mottagaren är ansluten genom det får autoconnect no och tas bort först när mottagaren har lämnat nätet.
 // MOTTAGARE_NMCLI och MOTTAGARE_SUDO byter programmen i testerna, MOTTAGARE_BOOT_MS/LOST_MS/RETRY_MS tiderna.
 // ============================================================================
 'use strict';
@@ -31,9 +34,13 @@ const LOST_MS = parseInt(process.env.MOTTAGARE_LOST_MS, 10) || 600000;
 const RETRY_MS = parseInt(process.env.MOTTAGARE_RETRY_MS, 10) || 600000;
 const TRY_MS = parseInt(process.env.MOTTAGARE_TRY_MS, 10) || 60000;
 const PORTAL_QUIET_MS = 5 * 60000;
+const SAVED_MS = parseInt(process.env.MOTTAGARE_WIFI_SAVED_MS, 10) || 60000;   // 0.6.0: hur ofta de sparade näten läses om för livssignalen
 const TICK_MS = parseInt(process.env.MOTTAGARE_NET_TICK_MS, 10) || 10000;
 const HOTSPOT_CON = 'dispatch-mottagare-hotspot';
 const WIFI_PREFIX = 'dispatch-wifi-';
+const NET_PREFIX = 'dispatch-net-';   // 0.6.0: wifi-näten från Dispatch
+const netName = (id) => `${NET_PREFIX}${id}`;
+const netId = (name) => { const m = /^dispatch-net-(\d{1,15})$/.exec(String(name)); return m ? Number(m[1]) : null; };
 const HOTSPOT_IP = '10.42.0.1';
 
 function nmcli(args, timeout) {
@@ -95,14 +102,17 @@ async function saved() {
         const s = await nmcli(['-t', '-g', '802-11-wireless.ssid,802-11-wireless.mode', 'connection', 'show', name]);
         const [ssid, mode] = lines(s.out).length > 1 ? lines(s.out) : terse(lines(s.out)[0] || '');
         if (mode === 'ap') continue;
-        out.push({ name, ssid: ssid || name, ours: name.startsWith(WIFI_PREFIX) });
+        out.push({ name, ssid: ssid || name, ours: name.startsWith(WIFI_PREFIX), dispatch: netId(name) !== null });
     }
     return out;
 }
 
 class NetManager {
-    constructor({ ssidFn, pskFn, runDir }) {
+    constructor({ ssidFn, pskFn, runDir, loadWifi, saveWifi }) {
         this.ssidFn = ssidFn; this.pskFn = pskFn; this.runDir = runDir;
+        // 0.6.0: { applied: { id: { rev, priority } }, remove: [id], errors: { id: text } } i state.json
+        this.loadWifi = loadWifi || (() => ({})); this.saveWifiState = saveWifi || (() => {});
+        this.savedList = null; this.savedAt = 0;
         this.startedAt = Date.now();
         this.everConnected = false;
         this.lostSince = null;
@@ -127,6 +137,7 @@ class NetManager {
         try {
             const st = await status();
             this.last = st;
+            await this.wifiTick(st);   // 0.6.0
             const now = Date.now();
             const forced = this.runDir && fs.existsSync(path.join(this.runDir, 'hotspot'));
             if (forced) { try { fs.unlinkSync(path.join(this.runDir, 'hotspot')); } catch (e) { /* ignoreras */ } }
@@ -215,11 +226,107 @@ class NetManager {
         })();
         return true;
     }
+    // ---------- 0.6.0: wifi-näten från Dispatch ----------
+    wifiState() {
+        const w = this.loadWifi() || {};
+        return { applied: w.applied && typeof w.applied === 'object' ? w.applied : {}, remove: Array.isArray(w.remove) ? w.remove : [],
+                 errors: w.errors && typeof w.errors === 'object' ? w.errors : {} };
+    }
+    async refreshSaved() { this.savedList = await saved(); this.savedAt = Date.now(); return this.savedList; }
+    // Näten som Dispatch vill ha. Svarar med antalet fel. Hotspoten och anslutningen som används rörs inte.
+    async applyWifi(networks) {
+        while (this.busy) await new Promise(r => setTimeout(r, 200));
+        this.busy = true;
+        const w = this.wifiState();
+        const errors = {};
+        try {
+            const have = new Set((await saved()).filter(x => x.dispatch).map(x => netId(x.name)));
+            const st = await status().catch(() => this.last);
+            const active = st && st.wifi && st.wifi.connected ? st.wifi.connection : null;
+            const want = new Set(networks.map(n => n.id));
+            for (const n of networks) {
+                const name = netName(n.id);
+                const args = ['802-11-wireless.ssid', n.ssid, 'connection.autoconnect', 'yes', 'connection.autoconnect-priority', String(n.priority),
+                    '802-11-wireless.hidden', n.hidden ? 'yes' : 'no', 'wifi-sec.key-mgmt', n.security === 'wpa3' ? 'sae' : 'wpa-psk', 'wifi-sec.psk', n.psk];
+                const a = w.applied[n.id];
+                let r = null;
+                if (!have.has(n.id)) r = await nmcli(['connection', 'add', 'type', 'wifi', 'con-name', name].concat(args));
+                else if (!a || a.rev !== n.rev || a.priority !== n.priority || w.remove.includes(n.id)) r = await nmcli(['connection', 'modify', name].concat(args));
+                if (r && !r.ok) { errors[n.id] = (r.err || 'nmcli misslyckades').slice(0, 200); log(`wifi-nätet ${n.ssid} kunde inte sparas: ${r.err}`); continue; }
+                if (r) log(`wifi-nätet ${n.ssid} ${have.has(n.id) ? 'ändrat' : 'sparat'} (prioritet ${n.priority})`);
+                w.applied[n.id] = { rev: n.rev, priority: n.priority };
+            }
+            w.remove = w.remove.filter(id => !want.has(id));
+            for (const id of have) {
+                if (want.has(id)) continue;
+                const name = netName(id);
+                if (name === active) {
+                    // Mottagaren är ansluten genom nätet: det tas bort när mottagaren har lämnat det
+                    if (!w.remove.includes(id)) { await nmcli(['connection', 'modify', name, 'connection.autoconnect', 'no']); w.remove.push(id); log(`wifi-nätet ${id} tas bort när mottagaren lämnar det`); }
+                    continue;
+                }
+                await nmcli(['connection', 'delete', name]);
+                delete w.applied[id];
+                log(`wifi-nätet ${id} borttaget`);
+            }
+            for (const id of Object.keys(w.applied)) if (!want.has(Number(id)) && !w.remove.includes(Number(id)) && !have.has(Number(id))) delete w.applied[id];
+            w.errors = errors;
+            this.saveWifiState(w);
+            await this.refreshSaved().catch(() => {});
+        } finally { this.busy = false; }
+        return Object.keys(errors).length;
+    }
+    // Nät som väntar på att tas bort (mottagaren var ansluten genom dem) tas bort när de inte används
+    async wifiTick(st) {
+        const w = this.wifiState();
+        if (w.remove.length) {
+            const active = st.wifi && st.wifi.connected ? st.wifi.connection : null;
+            const left = [];
+            for (const id of w.remove) {
+                if (netName(id) === active) { left.push(id); continue; }
+                await nmcli(['connection', 'delete', netName(id)]);
+                delete w.applied[id];
+                log(`wifi-nätet ${id} borttaget (mottagaren har lämnat det)`);
+            }
+            if (left.length !== w.remove.length) { w.remove = left; this.saveWifiState(w); await this.refreshSaved().catch(() => {}); }
+        }
+        if (!this.savedList || Date.now() - this.savedAt > SAVED_MS) await this.refreshSaved().catch(() => {});
+    }
+    // Livssignalen: näten från Dispatch med läge, och näten som sparats på mottagaren
+    wifiStatus(version) {
+        const w = this.wifiState();
+        const s = this.last || {};
+        const active = s.wifi && s.wifi.connected ? s.wifi.connection : null;
+        const list = this.savedList || [];
+        const managed = [];
+        for (const id of Object.keys(w.applied).map(Number)) {
+            const removing = w.remove.includes(id);
+            const err = w.errors[id] || null;
+            managed.push({ id, rev: w.applied[id].rev, state: removing ? 'remove' : err ? 'error' : 'ok', active: netName(id) === active, error: err });
+        }
+        for (const [id, text] of Object.entries(w.errors)) if (!managed.some(m => m.id === Number(id))) managed.push({ id: Number(id), rev: null, state: 'error', active: false, error: text });
+        return { version: version || 0, active, managed,
+                 saved: list.map(x => ({ name: x.name, ssid: x.ssid, kind: x.dispatch ? 'dispatch' : 'local' })) };
+    }
+    // Kommandot wifi_remove: ett nät som sparats på mottagaren (inte från Dispatch, inte hotspoten och inte det som används)
+    async removeLocal(name) {
+        name = String(name || '');
+        if (!name || netId(name) !== null || name === HOTSPOT_CON) return { ok: false, message: 'Nätet kan inte tas bort härifrån.' };
+        const list = await this.refreshSaved();
+        const x = list.find(s => s.name === name);
+        if (!x) return { ok: true, message: 'Nätet fanns inte längre på mottagaren.' };
+        const st = await status().catch(() => this.last);
+        if (st && st.wifi && st.wifi.connected && st.wifi.connection === name) return { ok: false, message: 'Mottagaren är ansluten till nätet.' };
+        const r = await nmcli(['connection', 'delete', name]);
+        await this.refreshSaved().catch(() => {});
+        return r.ok ? { ok: true, message: `${x.ssid || name} är borttaget.` } : { ok: false, message: `Nätet kunde inte tas bort: ${r.err}` };
+    }
     async removeWifi(name) {
+        if (netId(name) !== null) return false;   // 0.6.0: nät från Dispatch tas bort i Dispatch
         if (!String(name).startsWith(WIFI_PREFIX) && !(await saved()).some(s => s.name === name)) return false;
         const r = await nmcli(['connection', 'delete', name]);
         return r.ok;
     }
 }
 
-module.exports = { NetManager, HOTSPOT_IP, HOTSPOT_CON, terse, nmcli };
+module.exports = { NetManager, HOTSPOT_IP, HOTSPOT_CON, NET_PREFIX, terse, nmcli };

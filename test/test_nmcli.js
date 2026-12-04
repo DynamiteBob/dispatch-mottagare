@@ -42,7 +42,14 @@ try {
         ['connection', 'add', 'type', 'wifi', 'con-name', 'dispatch-wifi-Kafe', 'ssid', 'Kafe', 'connection.autoconnect', 'yes', 'connection.autoconnect-priority', '10'],
         ['--wait', '40', 'connection', 'up', 'dispatch-wifi-Hemma'],
         ['connection', 'delete', 'dispatch-wifi-Hemma'],
-        ['connection', 'delete', 'Wifi sparat i förväg']   // 0.4.5: ett sparat wifi-nät som programmet inte skapat går att ta bort
+        ['connection', 'delete', 'Wifi sparat i förväg'],   // 0.4.5: ett sparat wifi-nät som programmet inte skapat går att ta bort
+        // 0.6.0: wifi-näten från Dispatch
+        ['connection', 'add', 'type', 'wifi', 'con-name', 'dispatch-net-7', '802-11-wireless.ssid', 'Insats Ljusdal', 'connection.autoconnect', 'yes',
+            'connection.autoconnect-priority', '52', '802-11-wireless.hidden', 'yes', 'wifi-sec.key-mgmt', 'sae', 'wifi-sec.psk', 'insats-losen-1'],
+        ['connection', 'modify', 'dispatch-net-7', '802-11-wireless.ssid', 'Insats', 'connection.autoconnect-priority', '51', '802-11-wireless.hidden', 'no',
+            'wifi-sec.key-mgmt', 'wpa-psk', 'wifi-sec.psk', 'nytt-losen-1', 'connection.autoconnect', 'no'],
+        ['connection', 'up', 'dispatch-net-7'],
+        ['connection', 'delete', 'dispatch-net-7']
     ];
     for (const a of ALLOWED) {
         const r = run(a);
@@ -70,7 +77,16 @@ try {
         ['connection', 'delete', 'Wired connection 1'],
         ['connection', 'up', 'some-vpn'],
         ['connection', 'down', 'Wired connection 1'],
-        ['connection', 'up', 'Wifi sparat i förväg']
+        ['connection', 'up', 'Wifi sparat i förväg'],
+        // 0.6.0: modify bara för dispatch-net-<id> och bara wifi-inställningarna
+        ['connection', 'modify', 'Kabel', 'connection.autoconnect', 'no'],
+        ['connection', 'modify', 'dispatch-wifi-Hemma', 'connection.autoconnect', 'no'],
+        ['connection', 'modify', 'dispatch-net-7x', 'connection.autoconnect', 'no'],
+        ['connection', 'modify', 'dispatch-net-7', 'ipv4.method', 'shared'],
+        ['connection', 'modify', 'dispatch-net-7', 'wifi-sec.key-mgmt', 'wpa-eap'],
+        ['connection', 'modify', 'dispatch-net-7', 'wifi-sec.psk'],
+        ['connection', 'modify', 'dispatch-net-7'],
+        ['connection', 'add', 'type', 'wifi', 'con-name', 'x', '802-11-wireless.ssid', 'x', '802-11-wireless.hidden', 'kanske']
     ];
     for (const a of DENIED) {
         const r = run(a);

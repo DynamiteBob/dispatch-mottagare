@@ -17,7 +17,7 @@
 'use strict';
 
 const state = require('./state');
-const { checkConfig } = require('./config');
+const { checkConfig, checkWifi } = require('./config');
 const log = require('./log')('DISPATCH');
 
 const HB_MS = parseInt(process.env.MOTTAGARE_HB_MS, 10) || 30000;
@@ -51,8 +51,8 @@ function normalizeUrl(input) {
 }
 
 class DispatchClient {
-    constructor({ version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs, rakel }) {
-        Object.assign(this, { version, hwId, model, hostname, statusFn, onConfig, onCommand, queue, msgs, rakel });
+    constructor({ version, hwId, model, hostname, statusFn, onConfig, onCommand, onWifi, queue, msgs, rakel }) {
+        Object.assign(this, { version, hwId, model, hostname, statusFn, onConfig, onCommand, onWifi, queue, msgs, rakel });
         this.rk = { seq: 0, inflight: null, sending: false, timer: null, listAt: 0, ack: 0, boot: null, ctrl: null, backoff: 2000, lastError: null };
         this.sendingMsgs = false;
         this.stopped = false;
@@ -121,7 +121,8 @@ class DispatchClient {
             try {
                 if (!s.token) await this.enroll();
                 const st = state.get();
-                const q = `s=${encodeURIComponent(st.state || '')}&v=${st.config_version || 0}&c=${st.last_cmd || 0}`;
+                // 0.6.0: w = wifi-versionen (Dispatch 1.71.2 skickar wifi-näten när den ändrats)
+                const q = `s=${encodeURIComponent(st.state || '')}&v=${st.config_version || 0}&c=${st.last_cmd || 0}&w=${st.wifi_version || 0}`;
                 const r = await this.req('GET', `/api/mottagare/poll?${q}`, { timeout: POLL_TIMEOUT_MS, poll: true });
                 if (r.status === 401) {
                     log('Dispatch känner inte igen mottagaren, anmäler den igen');
@@ -161,6 +162,18 @@ class DispatchClient {
         state.set(patch);
         if (j.state === 'approved' && !wasApproved) log('godkänd i Dispatch');
         if (newConfig) { log(`nya inställningar (version ${j.config_version})`); try { await this.onConfig(newConfig); } catch (e) { log('inställningarna kunde inte användas:', e.message); } this.heartbeat(); }
+        // 0.6.0: wifi-näten. Versionen sparas även när listan avvisas, annars svarar Dispatch direkt på varje pollning.
+        if (j.state === 'approved' && j.wifi && typeof j.wifi === 'object' && Number.isSafeInteger(j.wifi.version) && j.wifi.version !== (state.get().wifi_version || 0)) {
+            const chk = checkWifi(j.wifi);
+            if (chk.error) { log(`wifi-näten (version ${j.wifi.version}) avvisades: ${chk.error}`); this.wifiError = chk.error; }
+            else {
+                this.wifiError = null;
+                log(`wifi-näten från Dispatch (version ${j.wifi.version}, ${chk.networks.length} nät)`);
+                try { if (this.onWifi) await this.onWifi(chk.networks); } catch (e) { log('wifi-näten kunde inte sparas:', e.message); }
+            }
+            state.set({ wifi_version: j.wifi.version });
+            this.heartbeat();
+        }
         for (const c of Array.isArray(j.commands) ? j.commands : []) {
             // 0.4.4: bara heltal som id (ett id som 1e308 skulle annars stoppa alla senare kommandon)
             if (!c || !Number.isSafeInteger(c.id) || c.id < 1 || typeof c.cmd !== 'string') continue;

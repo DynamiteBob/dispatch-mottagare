@@ -127,7 +127,8 @@ function createPortal({ version, hwId, net, dispatch, sdr, stateGet }) {
     }
     function savedHtml(n) {
         if (!n.savedList || !n.savedList.length) return '';
-        return `<h2 style="margin-top:1rem">Sparade nät</h2><ul>${n.savedList.map(s => `<li><span>${esc(s.ssid)}</span>
+        // 0.6.0: nät från Dispatch (Betrodda wifi-nät) tas bort i Dispatch, inte här
+        return `<h2 style="margin-top:1rem">Sparade nät</h2><ul>${n.savedList.map(s => s.dispatch ? `<li><span>${esc(s.ssid)}</span><span class="hint">från Dispatch</span></li>` : `<li><span>${esc(s.ssid)}</span>
             <form method="post" action="/wifi/ta-bort"><input type="hidden" name="name" value="${esc(s.name)}"><button class="del" type="submit">Ta bort</button></form></li>`).join('')}</ul>`;
     }
     function html(body, refresh) {

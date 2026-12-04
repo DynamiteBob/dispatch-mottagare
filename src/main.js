@@ -115,7 +115,8 @@ const rakel = new Rakel({ onData: () => client.rakelSoon(), onList: () => client
 
 const ssid = () => `Dispatch-mottagare-${String(hwId).slice(-4).toUpperCase()}`;
 const psk = () => { const s = state.get(); return (s.config && s.config.hotspot_psk) || s.hotspot_psk; };
-const net = new NetManager({ ssidFn: ssid, pskFn: psk, runDir: state.RUN_DIR });
+const net = new NetManager({ ssidFn: ssid, pskFn: psk, runDir: state.RUN_DIR,
+    loadWifi: () => state.get().wifi_nets || {}, saveWifi: (o) => state.set({ wifi_nets: o }) });   // 0.6.0
 
 let lastUpdate = state.get().last_update || null;
 function statusFn() {
@@ -137,7 +138,8 @@ function statusFn() {
         clock: { synced: system.clockSynced(), now: new Date().toISOString() },   // 0.3.2: Dispatch räknar ut hur mycket klockan går fel
         source: cfg().source === 'serial' ? 'serial' : 'sdr',   // 0.4.1
         serial: Object.assign(serial.status(), { freq_hz: cfg().freq_hz || 0 }),
-        rakel: rakel.status()   // 0.5.0
+        rakel: rakel.status(),   // 0.5.0
+        wifi: net.wifiStatus(state.get().wifi_version || 0)   // 0.6.0
     };
 }
 
@@ -151,6 +153,7 @@ async function onConfig(cfg) {
 }
 
 const client = new DispatchClient({ version: VERSION, hwId, model, hostname: system.hostname(), statusFn, onConfig, queue, msgs, rakel,
+    onWifi: (list) => net.applyWifi(list),   // 0.6.0
     onCommand: (c) => runCommand(c).catch(e => log('kommandot misslyckades:', e.message)) });
 
 async function runCommand(c) {
@@ -185,6 +188,11 @@ async function runCommand(c) {
         } catch (e) {
             await client.commandDone(c.id, false, `Mätningen misslyckades: ${e.message}`);
         } finally { clearInterval(hb); client.heartbeat(); }
+    } else if (c.cmd === 'wifi_remove') {
+        // 0.6.0: ett nät som sparats på mottagaren (inställningssidan eller Raspberry Pi Imager)
+        const r = await net.removeLocal(c.arg);
+        await client.commandDone(c.id, r.ok, r.message);
+        client.heartbeat();
     } else {
         await client.commandDone(c.id, false, 'Okänt kommando.');
     }

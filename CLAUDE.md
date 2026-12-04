@@ -27,6 +27,12 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
 - `src/dispatch.js` pratar med Dispatch: anmälan, long polling (`/api/mottagare/poll`), livssignal, uppladdning, kvittenser.
 - `src/net.js` styr NetworkManager och mottagarens eget wifi (hotspot, 10.42.0.1).
 - `src/portal.js` är inställningssidan på port 80, utan skript.
+- 0.6.0 (Dispatch 1.71.2): betrodda wifi-nät. Pollningen skickar `w=<wifi_version>` och svaret har `wifi: { version, networks: [{ id, rev, ssid, psk, security wpa|wpa3,
+  hidden, priority }] }` (`checkWifi()` i `src/config.js`; versionen sparas även när listan avvisas, annars svarar Dispatch direkt varje gång). `NetManager.applyWifi()`
+  sparar näten som `dispatch-net-<id>` (`connection add`, ändringar med `connection modify`; nyckeln `sae` för Endast WPA3). `state.json` har `wifi_nets`
+  (`applied` {id: { rev, priority }}, `remove`, `errors`), aldrig lösenorden. Nätet som används tas inte bort: det får `connection.autoconnect no` och tas bort
+  i `wifiTick()` när mottagaren lämnat det. Livssignalen `wifi` (`version`, `active`, `managed`, `saved` med `kind` dispatch/local; `MOTTAGARE_WIFI_SAVED_MS`, 60 s).
+  Kommandot `wifi_remove` (`arg` = anslutningens namn, `removeLocal()`) tar bort ett nät som inte kommer från Dispatch. Test: `test/test_wifi060.js` och wifi-delen i `test/test_e2e.js`.
 - `src/sdr.js` startar `rtl_sdr` (0.4.0, Mottagning: Signalstyrka, `rx_mode` 'iq') eller `rtl_fm` (Endast ljud, 'fm', reserven).
   `src/iq.js` FM-demodulerar I/Q (240 000 sampel/s, stickan 60 kHz över kanalen, kanalfilter 10 kHz, decimering till 24 kHz) och
   ger block om 20 ms med effekten i kanalen (dBFS) och klippningen. Ramarna får `signal_dbfs`, `gain_db` (ur "Tuner gain set to")
@@ -65,8 +71,9 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
 - `bin/uppdatera.sh` uppdaterar och går tillbaka om den nya versionen inte skriver `/run/dispatch-mottagare/ok`.
   0.4.5: hämtar `+refs/heads/main:refs/remotes/origin/main` och tar den högsta taggen (`{1,4}` per del) som `merge-base --is-ancestor` main,
   och bara om den är nyare än den installerade (`sort -V`). `install.sh` gör likadant och nedgraderar inte en befintlig installation.
-  `tagg.yml` körs bara på main. `systemd/sudoers`: `reboot ""` (inga argument). `bin/nmcli-dispatch`: `up`/`down` bara för hotspoten och
-  `dispatch-wifi-*`, `delete` för andra bara när `nmcli -g connection.type` är `802-11-wireless`.
+  `tagg.yml` körs bara på main. `systemd/sudoers`: `reboot ""` (inga argument). `bin/nmcli-dispatch`: `up`/`down` bara för hotspoten,
+  `dispatch-wifi-*` och (0.6.0) `dispatch-net-<id>`, `delete` för andra bara när `nmcli -g connection.type` är `802-11-wireless`, `modify` bara för
+  `dispatch-net-<id>` med inställningarna i `wifi_kv()`.
 - `bin/dispatch-mottagare` är kommandoraden.
 
 Dispatch-sidan finns i `mottagare.js` och `radio90.js` i Dispatch-repot (API), "MOTTAGARE" och "RADIO 90 I ADMINPORTALEN" i
