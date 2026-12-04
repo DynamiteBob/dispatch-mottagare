@@ -10,6 +10,13 @@ Rubrikerna under varje version:
 - **Ändrat** – funktioner som fungerar annorlunda än tidigare
 - **Rättat** – fel som har rättats
 
+## 0.6.1 – 2026-12-04
+
+Kräver Dispatch 1.71.3 eller senare för en Rakelradio utan serienummer: uppdatera Dispatch först. En äldre Dispatch känner inte igen radion. Radior med serienummer påverkas inte.
+
+### Ändrat
+- En Rakelradio utan USB-serienummer känns igen på USB-uttaget i stället för portens namn (ttyACM0). Byter radion portnummer, till exempel efter en omstart, är den fortfarande samma radio i Dispatch. Har radion flera portar används bara den första.
+
 ## 0.6.0 – 2026-12-04
 
 Kräver Dispatch 1.71.2 eller senare för wifi-näten. Med en äldre Dispatch fungerar allt annat som förut.

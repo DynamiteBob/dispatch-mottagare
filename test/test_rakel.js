@@ -154,6 +154,28 @@ const logOf = (f) => { try { return fs.readFileSync(f, 'latin1'); } catch (e) { 
         check('en ny tjänst sparas', saved && saved['s:SEP456'] && saved['s:SEP456']['3,137'] === 1, saved);
         rk2.shutdown();
         r2.proc.kill();
+
+        // 0.6.1: en radio utan serienummer känns igen på USB-enheten, och har den två portar används bara den första
+        const r3 = await fakeRadio(path.join(tmp, 'radio3.log'));
+        const d3 = path.join(USB, '1-1.3');
+        for (const [tty, intfName] of [['ttyACM4', '1-1.3:2.0'], ['ttyACM5', '1-1.3:2.2']]) {
+            fs.mkdirSync(path.join(d3, intfName), { recursive: true });
+            fs.mkdirSync(path.join(SYS, tty));
+            fs.symlinkSync(path.join(d3, intfName), path.join(SYS, tty, 'device'));
+            fs.symlinkSync(r3.device, path.join(DEV, tty));
+        }
+        fs.writeFileSync(path.join(d3, 'manufacturer'), 'Sepura\n');
+        fs.writeFileSync(path.join(d3, 'product'), 'SC21\n');
+        const f3 = listSepura(new Set()).filter(x => /ttyACM[45]/.test(x.name));
+        check('0.6.1: utan serienummer är nyckeln USB-enheten, och två portar blir en radio', f3.length === 1 && f3[0].key === 'u:1-1.3' && f3[0].name === 'ttyACM4', f3);
+        let saved3 = null;
+        const rk3 = new Rakel({ loadProfiles: () => ({ 'p:ttyACM4': { '3,130': 1 } }), saveProfiles: (o) => { saved3 = o; } });
+        rk3.apply({ rakel: true });
+        await until(() => rk3.list().some(x => x.key === 'u:1-1.3' && x.open));
+        await rk3.write('u:1-1.3', Buffer.from('AT+CTSP=1,3,137\r', 'latin1'));
+        check('0.6.1: profilerna med den gamla nyckeln (p:ttyACM4) följer med', saved3 && saved3['u:1-1.3'] && saved3['u:1-1.3']['3,130'] === 1 && saved3['u:1-1.3']['3,137'] === 1 && !saved3['p:ttyACM4'], saved3);
+        rk3.shutdown();
+        r3.proc.kill();
     } catch (e) {
         check('inget undantag', false, e.stack);
     } finally {

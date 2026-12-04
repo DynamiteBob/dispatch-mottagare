@@ -5,7 +5,8 @@
 // den skickar radions bytes till Dispatch och skriver det Dispatch skickar till radion. All PEI-logik (AT-kommandon, SDS,
 // kvitton, talgrupper) finns i Dispatch (pei.js). Mottagaren äger porten.
 //  - Radiorna hittas i /sys/class/tty: en tty vars USB-enhet har Sepura som tillverkare eller produkt. Nyckeln är USB-serienumret
-//    (s:<serienummer>), annars portens namn (p:ttyACM0). Serieporten för J3 (config.serial_port) används aldrig.
+//    (s:<serienummer>), annars USB-enheten (u:1-1.3, 0.6.1; förut portens namn p:ttyACM0, som ändras när radion får ett annat
+//    portnummer). Har radion flera portar används den första. Serieporten för J3 (config.serial_port) används aldrig.
 //  - Porten öppnas i rått läge (tty.ReadStream med setRawMode) och icke-blockerande, som i Dispatch.
 //  - gen ökar varje gång porten öppnas igen och när profilerna har återställts. Dispatch startar då om sessionen
 //    (startkommandona skickas igen).
@@ -46,7 +47,8 @@ function listSepura(exclude) {
         if (!/sepura/i.test(`${manufacturer} ${product}`)) continue;
         const p = path.join(DEVDIR, name);
         if (exclude && exclude.has(p)) continue;
-        const key = serial && cleanKey(serial) ? `s:${cleanKey(serial)}` : `p:${name}`;
+        const dev = cleanKey(path.basename(usb));
+        const key = serial && cleanKey(serial) ? `s:${cleanKey(serial)}` : dev ? `u:${dev}` : `p:${name}`;
         if (out.some(x => x.key === key)) continue;   // flera gränssnitt i samma radio: det första används
         out.push({ key, name, path: p, serial: cleanKey(serial), product: product.slice(0, 40), manufacturer: manufacturer.slice(0, 40) });
     }
@@ -107,6 +109,9 @@ class Rakel {
         for (const x of now) {
             const p = this.ports.get(x.key);
             if (!p) {
+                // 0.6.1: profilerna som sparats med den gamla nyckeln (p:ttyACM0) följer med till den nya
+                const oldKey = `p:${x.name}`;
+                if (x.key !== oldKey && !this.saved[x.key] && this.saved[oldKey]) { this.saved[x.key] = this.saved[oldKey]; delete this.saved[oldKey]; }
                 const prof = new Map(Object.entries(this.saved[x.key] || {}).filter(([k, v]) => /^\d{1,3},\d{1,3}$/.test(k) && Number.isInteger(v) && v > 0));
                 this.ports.set(x.key, Object.assign({}, x, { rs: null, wfd: null, error: null, gen: this.gens.get(x.key) || 0, profiles: prof, quietUntil: 0 }));
                 this.openPort(x.key);

@@ -48,7 +48,7 @@ leverera genom push till `main`, skriv text enligt skillen naturlig-text.
   och programmet hänger när det avslutas. Rader med rätt kontrollsumma skickas som `{ source: 'j3', line, freq_hz }`; Dispatch tolkar dem (`parseJ3()` i
   `radio90.js`). Livssignalen: `source` och `serial` (läge, port, rader, kontrollsummefel, typer, de 15 senaste raderna, portarna). Med Serieport står `sdr.js`
   i läget `off`. `MOTTAGARE_SERIAL_DEVDIR` och `MOTTAGARE_STTY` byts i testerna (`test/falska/stty`, porten är en FIFO).
-- `src/rakel.js` (0.5.0, Dispatch 1.70.1): Sepura-radior på USB (`/sys/class/tty`, tillverkare eller produkt Sepura, nyckeln `s:<serienummer>` eller `p:<port>`,
+- `src/rakel.js` (0.5.0, Dispatch 1.70.1): Sepura-radior på USB (`/sys/class/tty`, tillverkare eller produkt Sepura, nyckeln `s:<serienummer>`, annars (0.6.1) `u:<USB-enhet>` (katalognamnet i sysfs, till exempel `u:1-1.3`; en radio med flera portar blir en, den första; sparade profiler med `p:<port>` flyttas över), sist `p:<port>`; Dispatch 1.71.3 krävs för `u:`,
   aldrig J3-porten). Porten öppnas i rått läge som i Dispatchs `pei.js`; mottagaren tolkar inga AT-kommandon. `src/dispatch.js` skickar radions bytes med
   `POST /api/mottagare/rakel` (`boot`, `seq`, `radios`, `data` [{ key, b64 }], högst 96 kB åt gången, det som inte kom fram skickas igen med samma `seq`) och hämtar
   det Dispatch skriver med `GET /api/mottagare/rakel/poll?b=&ack=` (`writes` [{ n, key, b64 }] eller `{ reopen: true }`). `gen` ökar när porten öppnas igen eller
